@@ -30,30 +30,45 @@ Die Zertifikatsdateien gehören **nicht** in dieses Repository. `npm run dev` di
 
 ## Speicherort und optionales WebDAV
 
-Ohne Einrichtung ist die App sofort nutzbar. Sie speichert Archivdaten im Verzeichnis `.aktenwerk-data/` auf dem Rechner, auf dem der App-Server läuft. Mit `AKTENWERK_DATA_DIR` lässt sich dieser Pfad beim Start ändern. Eine WebDAV-Verbindung ist optional und wird in **Archiv & Export** eingerichtet. Eine typische Nextcloud-Datei-URL lautet `https://cloud.example/remote.php/dav/files/BENUTZERNAME/`. Beide Speicherarten verwenden:
+Ohne Einrichtung ist die App sofort nutzbar. Der lokale App-Server speichert Archiv und Originale in einer SQLite-Datenbank unter `.aktenwerk-data/archive.sqlite`. Mit `AKTENWERK_DATA_DIR` lässt sich der Ablageordner beim Start ändern. Eine WebDAV-Verbindung ist optional und wird in **Archiv & Export** eingerichtet. Eine typische Nextcloud-Datei-URL lautet `https://cloud.example/remote.php/dav/files/BENUTZERNAME/`.
 
-- `archive.json`: Dokumentdaten, Abschriften, HTR-Entwürfe, Lesenotizen, Signaturen, Dokumenttypen, Personenprofile, Beziehungen, Forschungsfragen und Quellenverweise;
-- `files/`: unveränderte Originaldateien;
-- `backups/`: bewusst angelegte vollständige ZIP-Sicherungen.
+Beim ersten Start mit Daten aus einer älteren Aktenwerk-Version werden `archive.json`, `files/` und `backups/` einmal in die SQLite-Datenbank übernommen. Die alten Dateien bleiben zunächst als unveränderte Rückfallsicherung liegen; ab dann schreibt die App in die Datenbank. Das lokale SQLite-Archiv speichert:
 
-Die App speichert **keine neuen Archivdaten in IndexedDB oder localStorage des Browsers**. Geöffnete Daten befinden sich während der Arbeit vorübergehend im Arbeitsspeicher. WebDAV-Zugangsdaten bleiben im Arbeitsspeicher des App-Servers und müssen nach einem Neustart erneut eingegeben werden. Speichern mit ETags weist konkurrierende Änderungen zurück; danach das Archiv neu laden und die Änderung erneut eingeben.
+- die Archivtabelle: Dokumentdaten, Abschriften, HTR-Entwürfe, Lesenotizen, Signaturen, Dokumenttypen, Personenprofile, Beziehungen, Forschungsfragen und Quellenverweise;
+- die Dateitabelle: unveränderte Originaldateien als BLOB;
+- die Backuptabelle: bewusst angelegte vollständige ZIP-Sicherungen.
+
+Bei einer WebDAV-Verbindung bleiben `archive.json`, `files/` und `backups/` im WebDAV-Ordner.
+
+Die App speichert **keine neuen Archivdaten in IndexedDB oder localStorage des Browsers**. Geöffnete Daten befinden sich während der Arbeit vorübergehend im Arbeitsspeicher. SQLite schreibt Änderungen dauerhaft auf den App-Server; Transaktionen und Write-Ahead-Logging schützen vor halbfertigen Aktualisierungen. WebDAV-Zugangsdaten bleiben im Arbeitsspeicher des App-Servers und müssen nach einem Neustart erneut eingegeben werden. Speichern mit ETags weist konkurrierende Änderungen zurück; danach das Archiv neu laden und die Änderung erneut eingeben.
 
 Ein altes Aktenwerk-Browserarchiv wird beim Start nur gelesen. Seine Originale und Texte werden in das aktive Archiv übertragen, wieder gelesen und per SHA-256 verglichen. Zusätzlich wird ein vollständiges ZIP im Archiv erzeugt. **Erst nach erfolgreicher Prüfung** wird die alte IndexedDB gelöscht. Beim späteren Wechsel vom Serverarchiv zu WebDAV werden Originale, Personen, Beziehungen und Forschungsfragen übertragen, geprüft und als WebDAV-ZIP gesichert; danach wird der Serverbestand entfernt. Wenn die Übertragung scheitert, bleibt der Serverbestand erhalten.
 
 Der Aufruf über eine HTTP-Netzwerkadresse stellt im Browser `crypto.randomUUID` und `crypto.subtle` oft nicht bereit. Aktenwerk erzeugt deshalb IDs mit `crypto.getRandomValues` und berechnet SHA-256 auch ohne `crypto.subtle`.
 
-## Auf Cloudflare Pages betreiben
+## Auf Cloudflare Pages mit lokalem Archivserver betreiben
 
-Cloudflare Pages liefert aus `dist/` nur die Oberfläche. Die bisherige Vite-API und der Ordner `.aktenwerk-data/` laufen dort **nicht**. Dieses Repository enthält daher Pages Functions unter `functions/api/` für Archiv und Handschriftenerkennung. Die Cloud-Archivfunktion braucht **einen** dauerhaft erreichbaren Speicherort:
+Pages liefert die Oberfläche aus; die SQLite-Datenbank bleibt auf dem Rechner, auf dem der Aktenwerk-App-Server läuft. Eine Pages Function leitet API-Anfragen verschlüsselt über Cloudflare One an diesen Server weiter. So braucht die Archivablage weder R2 noch WebDAV.
+
+1. Auf dem Rechner mit dem Archiv `npm install`, `npm run build` und `npm start` ausführen. Die Produktionsvorschau mit API lauscht auf `0.0.0.0:4184`; SQLite liegt in `.aktenwerk-data/archive.sqlite`.
+2. In Cloudflare One einen Tunnel mit einer eigenen API-Hostname-Route erstellen und den Dienst auf `http://localhost:4184` zeigen lassen. Den Hostnamen mit einer Access-Anwendung schützen, die **Service Auth** verlangt. Der Rechner selbst braucht keine offenen eingehenden Ports; `cloudflared` baut den ausgehenden Tunnel auf.
+3. Einen Cloudflare Access Service Token anlegen. In den Pages-Projekteinstellungen `AKTENWERK_API_ORIGIN` als HTTPS-Ursprung des API-Hostnamens setzen, zum Beispiel `https://aktenwerk-api.example.org`. `AKTENWERK_CF_ACCESS_CLIENT_ID` und `AKTENWERK_CF_ACCESS_CLIENT_SECRET` als Secrets speichern.
+4. Das Pages-Projekt aus diesem Git-Repository bauen: Befehl `npm run build`, Ausgabeordner `dist`, Projektwurzel ist das Repository. `functions/` muss beim Pages-Build enthalten sein. Nach dem Verbinden oder Ändern der Variablen neu deployen.
+
+Die Service Function sendet `/api/*` mit dem Service Token durch den Tunnel an den lokalen App-Server. Öffne die App weiterhin unter deiner Pages-Adresse. Der Tunnel-Hostname sollte ausschließlich durch Access geschützt sein; die Service-Token-Werte gehören weder in den Browser noch in Git.
+
+### Cloud-Speicher als Alternative
+
+Wenn der lokale App-Server dauerhaft nicht verfügbar sein soll, bieten die Pages Functions alternativ R2 oder WebDAV:
 
 - **R2:** Im Cloudflare-Dashboard einen R2-Bucket anlegen. Im **Pages-Projekt → Settings → Bindings** eine R2-Bucket-Bindung mit dem Variablennamen `ARCHIVE_BUCKET` auf diesen Bucket setzen. Auch für Preview-Deployments die Bindung einrichten, falls sie dort funktionieren sollen. R2 muss im verwendeten Cloudflare-Konto aktiviert sein.
 - **WebDAV:** Einen leeren Zielordner in Nextcloud oder einem anderen WebDAV-Server anlegen. Im **Pages-Projekt → Settings → Variables and Secrets** drei Secrets setzen: `AKTENWERK_WEBDAV_URL` (volle HTTPS-URL **dieses Zielordners**, abschließender Schrägstrich), `AKTENWERK_WEBDAV_USERNAME` und `AKTENWERK_WEBDAV_PASSWORD` (vorzugsweise ein App-Passwort). Die URL darf keine Zugangsdaten enthalten. Wenn R2 und WebDAV konfiguriert sind, verwendet die App R2. Bei WebDAV als Cloud-Speicher werden diese Werte serverseitig gesetzt; das Formular zum interaktiven Verbinden ist in der Cloud-Ansicht ausgeblendet.
 
-Das Pages-Projekt per Git mit diesem Repository verbinden. Build-Befehl: `npm run build`, Ausgabeverzeichnis: `dist`. Das Repository muss als Projekt-Root dienen, damit Cloudflare den Ordner `functions/` mit veröffentlicht. Nach dem Setzen von Bindungen oder Secrets **neu deployen**. Prüfen, dass `https://DEINE-DOMAIN/api/webdav/status` JSON mit `"connected":true` und `"mode":"cloud"` liefert. HTML an dieser Stelle bedeutet, dass die Pages Function nicht erreicht wird; HTTP 503 mit JSON bedeutet, dass die Speicherbindung fehlt. Wenn ein vorgeschalteter Worker die Route `/api/*` übernimmt, muss er diese Anfragen an Pages weiterreichen oder die Pages Function kann nicht antworten. Die API und die verwendete Pages-Domain mit Cloudflare Access schützen, da Aktenwerk selbst kein Zugangspasswort mehr besitzt.
+Das Pages-Projekt muss Git-basiert gebaut werden, damit Pages die Functions veröffentlicht; das Repository muss Projektwurzel sein. Nach dem Setzen von Bindungen oder Secrets **neu deployen**. Für den lokalen Server muss `https://DEINE-DOMAIN/api/webdav/status` JSON mit `"mode":"local"` liefern. HTML bedeutet, dass Pages die Function nicht erreicht; JSON mit HTTP 502 bedeutet, dass der lokale Tunnelserver nicht erreichbar ist. Wenn ein vorgeschalteter Worker `/api/*` übernimmt, muss er Anfragen an Pages weiterreichen. Schütze die öffentliche App mit Cloudflare Access, da Aktenwerk selbst kein Zugangspasswort besitzt.
 
 Für die optionale Handschriftenerkennung zusätzlich ein Pages-Secret `AKTENWERK_SESSION_SECRET` mit mindestens 32 zufälligen Zeichen setzen und neu deployen. Es verschlüsselt das zeitlich begrenzte Transkribus-Sitzungscookie. Das Transkribus-Passwort wird nicht im Archiv gespeichert. Ohne das Secret funktioniert das Archiv weiterhin, aber die HTR-API meldet einen Einrichtungsfehler.
 
-Lokal lässt sich der Cloudflare-Weg nach `npm run build` mit `npx wrangler pages dev dist --r2=ARCHIVE_BUCKET` testen. Die lokale R2-Simulation verwendet eigene Daten. Ein vorhandenes Serverarchiv wird nicht automatisch in die Cloud übertragen: Lokal ein **Vollbackup als ZIP** erstellen und es anschließend in der Cloud-Ansicht importieren. Danach Originale und Abschriften prüfen. **Keine** Archivdateien oder Secrets in Git committen.
+Die R2-Alternative lässt sich lokal nach `npm run build` mit `npx wrangler pages dev dist --r2=ARCHIVE_BUCKET` ausführen; die Simulation verwendet eigene Daten. Ein vorhandenes Serverarchiv kann über **Vollbackup als ZIP** gesichert und in einer anderen Aktenwerk-Instanz importiert werden. **Keine** Archivdateien oder Secrets in Git committen.
 
 ## Dokumente und Abschriften
 

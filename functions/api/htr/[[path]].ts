@@ -1,5 +1,6 @@
-type Env = { AKTENWERK_SESSION_SECRET?: string }
+type Env = { AKTENWERK_SESSION_SECRET?: string; AKTENWERK_API_ORIGIN?: string; AKTENWERK_CF_ACCESS_CLIENT_ID?: string; AKTENWERK_CF_ACCESS_CLIENT_SECRET?: string }
 type Session = { accessToken: string; refreshToken?: string; expiresAt: number; username: string }
+import { proxyToLocalApp } from '../../lib/local-origin'
 const tokenUrl = 'https://account.readcoop.eu/auth/realms/readcoop/protocol/openid-connect/token'
 const apiBase = 'https://transkribus.eu/processing/v2/processes'
 const cookieName = 'aktenwerk_htr'
@@ -57,6 +58,8 @@ export const onRequest: PagesFunction<Env> = async ({ request, env }) => {
   const url = new URL(request.url)
   const origin = request.headers.get('origin')
   if (origin && origin !== url.origin) return fail('Fremde Herkunft nicht erlaubt.', 403)
+  const local = await proxyToLocalApp(request, env)
+  if (local) return local
   const secret = env.AKTENWERK_SESSION_SECRET
   if (!secret || secret.length < 32) return fail('Transkribus in Cloudflare nicht eingerichtet: AKTENWERK_SESSION_SECRET als Secret mit mindestens 32 zufälligen Zeichen setzen und neu deployen.', 503)
   try {

@@ -2,9 +2,11 @@
   "name": "aktenwerk",
   "private": true,
   "version": "0.1.0",
+  "engines": { "node": ">=22.13" },
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
+    "start": "vite preview --host 0.0.0.0 --port 4184 --strictPort",
     "build": "tsc -b && vite build",
     "typecheck:cloudflare": "tsc -p tsconfig.cloudflare.json",
     "preview": "vite preview --host 0.0.0.0",

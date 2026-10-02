@@ -1,5 +1,6 @@
-type Env = { ARCHIVE_BUCKET?: R2Bucket; AKTENWERK_WEBDAV_URL?: string; AKTENWERK_WEBDAV_USERNAME?: string; AKTENWERK_WEBDAV_PASSWORD?: string }
+type Env = { ARCHIVE_BUCKET?: R2Bucket; AKTENWERK_WEBDAV_URL?: string; AKTENWERK_WEBDAV_USERNAME?: string; AKTENWERK_WEBDAV_PASSWORD?: string; AKTENWERK_API_ORIGIN?: string; AKTENWERK_CF_ACCESS_CLIENT_ID?: string; AKTENWERK_CF_ACCESS_CLIENT_SECRET?: string }
 type Storage = { bucket?: R2Bucket; dav?: { root: URL; username: string; password: string }; provider: 'R2' | 'WebDAV' }
+import { proxyToLocalApp } from '../../lib/local-origin'
 
 const initialManifest = () => ({
   format: 'aktenwerk-webdav', version: 2,
@@ -102,6 +103,8 @@ export const onRequest: PagesFunction<Env> = async ({ request, env }) => {
   const url = new URL(request.url)
   const origin = request.headers.get('origin')
   if (origin && origin !== url.origin) return fail('Fremde Herkunft nicht erlaubt.', 403)
+  const local = await proxyToLocalApp(request, env)
+  if (local) return local
   try {
     const store = storage(env)
     if (!store) return fail('Cloudflare-Archiv nicht eingerichtet: R2-Bindung ARCHIVE_BUCKET oder die drei AKTENWERK_WEBDAV_*-Secrets im Pages-Projekt setzen und neu deployen.', 503)
