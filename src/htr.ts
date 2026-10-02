@@ -2,6 +2,7 @@ export type HtrStatus = { connected: boolean; username?: string }
 export type HtrJob = { processId: number; status: string; text?: string; message?: string }
 async function api(path: string, options?: RequestInit) {
   const response = await fetch(`/api/htr/${path}`, { ...options, cache: 'no-store' })
+  if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('Handschriften-API fehlt auf dieser Website. Cloudflare Pages benötigt die HTR-Function.')
   const data = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(data.error || `HTR-Anfrage fehlgeschlagen (HTTP ${response.status}).`)
   return data

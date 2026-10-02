@@ -19,6 +19,8 @@ function fileUrl(docId: string, asset: Pick<Asset, 'id' | 'name'>) {
 }
 async function api(url: string, options?: RequestInit): Promise<Response> {
   const response = await fetch(url, { ...options, cache: 'no-store' })
+  const expectsJson = !url.startsWith('/api/webdav/file?') || Boolean(options?.method && options.method !== 'GET')
+  if (expectsJson && !response.headers.get('content-type')?.includes('application/json')) throw new Error(response.status === 401 || response.status === 403 ? 'Die Archiv-API ist durch Cloudflare Access gesperrt. Bitte dort anmelden und die Seite neu laden.' : 'Archiv-API fehlt auf dieser Website. Cloudflare Pages benötigt die Functions und einen R2- oder WebDAV-Speicher.')
   if (!response.ok) {
     const data = await response.json().catch(() => ({}))
     throw new Error(data.error || `WebDAV-Anfrage fehlgeschlagen (HTTP ${response.status}).`)
@@ -264,7 +266,7 @@ export async function remoteDeleteResearchTask(id: string): Promise<void> {
   manifest.researchTasks = manifest.researchTasks.filter(task => task.id !== id)
   await putSnapshot(manifest, etag)
 }
-export type WebDavStatus = { connected: boolean; mode: 'local' | 'webdav'; url?: string; folder?: string; username?: string }
+export type WebDavStatus = { connected: boolean; mode: 'local' | 'webdav' | 'cloud'; provider?: 'R2' | 'WebDAV'; url?: string; folder?: string; username?: string }
 export async function webdavStatus(): Promise<WebDavStatus> { return (await api('/api/webdav/status')).json() }
 export async function connectWebDav(input: { url: string; folder: string; username: string; password: string }): Promise<WebDavStatus> {
   return (await api('/api/webdav/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) })).json()

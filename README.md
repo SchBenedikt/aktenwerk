@@ -1,6 +1,6 @@
 # Aktenwerk
 
-Aktenwerk erschließt Dokumente und Personen in einem Archiv auf dem App-Server oder optional in einem WebDAV-Ordner. Es bietet Scans, Seitenabschriften, Metadaten, Steckbriefe, ausdrücklich belegte Beziehungen, einen Stammbaum und einen Zeitstrahl für Personen ohne bekannte Verbindung. Gleichnamige Personen behalten eigene IDs und werden nie automatisch zusammengeführt.
+Aktenwerk erschließt Dokumente und Personen in einem Archiv auf dem App-Server, in einem WebDAV-Ordner oder bei Cloudflare Pages in R2. Es bietet Scans, Seitenabschriften, Metadaten, Steckbriefe, ausdrücklich belegte Beziehungen, einen Stammbaum und einen Zeitstrahl für Personen ohne bekannte Verbindung. Gleichnamige Personen behalten eigene IDs und werden nie automatisch zusammengeführt.
 
 Die Seite **Forschung** hält offene Fragen und Befunde getrennt von gesicherten Angaben fest. Zu jeder Frage gehören Bearbeitungsstand, Priorität, nächster Schritt sowie Verweise auf mehrere Personen und Dokumente. Bei zwei oder mehr Personen zeigt sie deren bekannte Lebensdaten und die Zahl der verknüpften Dokumente nebeneinander, ohne Identitäten automatisch zusammenzuführen. Ein Zähler zeigt Dokumente ohne Datierung und Seiten ohne Abschrift.
 
@@ -41,6 +41,19 @@ Die App speichert **keine neuen Archivdaten in IndexedDB oder localStorage des B
 Ein altes Aktenwerk-Browserarchiv wird beim Start nur gelesen. Seine Originale und Texte werden in das aktive Archiv übertragen, wieder gelesen und per SHA-256 verglichen. Zusätzlich wird ein vollständiges ZIP im Archiv erzeugt. **Erst nach erfolgreicher Prüfung** wird die alte IndexedDB gelöscht. Beim späteren Wechsel vom Serverarchiv zu WebDAV werden Originale, Personen, Beziehungen und Forschungsfragen übertragen, geprüft und als WebDAV-ZIP gesichert; danach wird der Serverbestand entfernt. Wenn die Übertragung scheitert, bleibt der Serverbestand erhalten.
 
 Der Aufruf über eine HTTP-Netzwerkadresse stellt im Browser `crypto.randomUUID` und `crypto.subtle` oft nicht bereit. Aktenwerk erzeugt deshalb IDs mit `crypto.getRandomValues` und berechnet SHA-256 auch ohne `crypto.subtle`.
+
+## Auf Cloudflare Pages betreiben
+
+Cloudflare Pages liefert aus `dist/` nur die Oberfläche. Die bisherige Vite-API und der Ordner `.aktenwerk-data/` laufen dort **nicht**. Dieses Repository enthält daher Pages Functions unter `functions/api/` für Archiv und Handschriftenerkennung. Die Cloud-Archivfunktion braucht **einen** dauerhaft erreichbaren Speicherort:
+
+- **R2:** Im Cloudflare-Dashboard einen R2-Bucket anlegen. Im **Pages-Projekt → Settings → Bindings** eine R2-Bucket-Bindung mit dem Variablennamen `ARCHIVE_BUCKET` auf diesen Bucket setzen. Auch für Preview-Deployments die Bindung einrichten, falls sie dort funktionieren sollen. R2 muss im verwendeten Cloudflare-Konto aktiviert sein.
+- **WebDAV:** Einen leeren Zielordner in Nextcloud oder einem anderen WebDAV-Server anlegen. Im **Pages-Projekt → Settings → Variables and Secrets** drei Secrets setzen: `AKTENWERK_WEBDAV_URL` (volle HTTPS-URL **dieses Zielordners**, abschließender Schrägstrich), `AKTENWERK_WEBDAV_USERNAME` und `AKTENWERK_WEBDAV_PASSWORD` (vorzugsweise ein App-Passwort). Die URL darf keine Zugangsdaten enthalten. Wenn R2 und WebDAV konfiguriert sind, verwendet die App R2. Bei WebDAV als Cloud-Speicher werden diese Werte serverseitig gesetzt; das Formular zum interaktiven Verbinden ist in der Cloud-Ansicht ausgeblendet.
+
+Das Pages-Projekt per Git mit diesem Repository verbinden. Build-Befehl: `npm run build`, Ausgabeverzeichnis: `dist`. Das Repository muss als Projekt-Root dienen, damit Cloudflare den Ordner `functions/` mit veröffentlicht. Nach dem Setzen von Bindungen oder Secrets **neu deployen**. Prüfen, dass `https://DEINE-DOMAIN/api/webdav/status` JSON mit `"connected":true` und `"mode":"cloud"` liefert. HTML an dieser Stelle bedeutet, dass die Pages Function nicht erreicht wird; HTTP 503 mit JSON bedeutet, dass die Speicherbindung fehlt. Wenn ein vorgeschalteter Worker die Route `/api/*` übernimmt, muss er diese Anfragen an Pages weiterreichen oder die Pages Function kann nicht antworten. Die API und die verwendete Pages-Domain mit Cloudflare Access schützen, da Aktenwerk selbst kein Zugangspasswort mehr besitzt.
+
+Für die optionale Handschriftenerkennung zusätzlich ein Pages-Secret `AKTENWERK_SESSION_SECRET` mit mindestens 32 zufälligen Zeichen setzen und neu deployen. Es verschlüsselt das zeitlich begrenzte Transkribus-Sitzungscookie. Das Transkribus-Passwort wird nicht im Archiv gespeichert. Ohne das Secret funktioniert das Archiv weiterhin, aber die HTR-API meldet einen Einrichtungsfehler.
+
+Lokal lässt sich der Cloudflare-Weg nach `npm run build` mit `npx wrangler pages dev dist --r2=ARCHIVE_BUCKET` testen. Die lokale R2-Simulation verwendet eigene Daten. Ein vorhandenes Serverarchiv wird nicht automatisch in die Cloud übertragen: Lokal ein **Vollbackup als ZIP** erstellen und es anschließend in der Cloud-Ansicht importieren. Danach Originale und Abschriften prüfen. **Keine** Archivdateien oder Secrets in Git committen.
 
 ## Dokumente und Abschriften
 
