@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { chmod, mkdir, readFile, readdir } from 'node:fs/promises'
+import { chmod, mkdir, readFile, readdir, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -114,9 +114,9 @@ export async function localReadFile(parts: string[]): Promise<Buffer | null> {
   const relative = parts.join('/')
   if (!parts.length || parts.some(part => !part || part === '.' || part === '..' || part.includes('/') || part.includes('\\'))) throw new Error('Ungültiger Archivpfad.')
   const db = await database()
-  const table = parts[0] === 'files' ? 'files' : null
+  const table = parts[0] === 'files' || parts[0] === 'derived' ? 'files' : null
   if (table) {
-    const key = parts.slice(1).join('/')
+    const key = parts[0] === 'files' ? parts.slice(1).join('/') : parts.join('/')
     const row = db.prepare('SELECT data FROM files WHERE path = ?').get(key) as DbRow | undefined
     return row ? Buffer.from(row.data) : null
   }
@@ -124,28 +124,46 @@ export async function localReadFile(parts: string[]): Promise<Buffer | null> {
   try { return await readFile(target) } catch (error) { if (isMissing(error)) return null; throw error }
 }
 export async function localWriteFile(parts: string[], bytes: Buffer): Promise<void> {
-  if (parts[0] !== 'files' || parts.length < 3) throw new Error('Ungültiger Dateiablagepfad.')
-  const key = parts.slice(1).join('/')
+  if (!['files', 'derived'].includes(parts[0]) || parts.length < 3) throw new Error('Ungültiger Dateiablagepfad.')
+  const key = parts[0] === 'files' ? parts.slice(1).join('/') : parts.join('/')
   ;(await database()).prepare('INSERT OR REPLACE INTO files (path, data) VALUES (?, ?)').run(key, bytes)
 }
 export async function localDeleteFile(parts: string[]): Promise<void> {
-  if (parts[0] !== 'files' || parts.length < 3) throw new Error('Ungültiger Dateiablagepfad.')
-  ;(await database()).prepare('DELETE FROM files WHERE path = ?').run(parts.slice(1).join('/'))
+  if (!['files', 'derived'].includes(parts[0]) || parts.length < 3) throw new Error('Ungültiger Dateiablagepfad.')
+  const key = parts[0] === 'files' ? parts.slice(1).join('/') : parts.join('/')
+  ;(await database()).prepare('DELETE FROM files WHERE path = ?').run(key)
 }
 export async function localSaveBackup(bytes: Buffer): Promise<string> {
   const name = `aktenwerk-vollbackup-${new Date().toISOString().replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}.zip`
   ;(await database()).prepare('INSERT INTO backups (path, data) VALUES (?, ?)').run(name, bytes)
   return `backups/${name}`
 }
+export async function localGetSetting<T>(key: string): Promise<T | null> {
+  const row = (await database()).prepare('SELECT value FROM metadata WHERE key = ?').get(key) as { value: string } | undefined
+  return row ? JSON.parse(row.value) as T : null
+}
+export async function localSetSetting(key: string, value: unknown): Promise<void> {
+  ;(await database()).prepare('INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)').run(key, JSON.stringify(value))
+}
+export async function localDeleteSetting(key: string): Promise<void> {
+  ;(await database()).prepare('DELETE FROM metadata WHERE key = ?').run(key)
+}
 export async function localReset(): Promise<void> {
   return serial(async () => {
     const store = await database()
     const row = store.prepare('SELECT data FROM archive WHERE id = 1').get() as DbRow | undefined
     if (!row || (JSON.parse(Buffer.from(row.data).toString('utf8')) as { format?: string }).format !== 'aktenwerk-webdav') throw new Error('Serverarchiv konnte nicht sicher erkannt werden.')
+    store.exec('PRAGMA secure_delete = ON;')
     store.exec('BEGIN IMMEDIATE')
     try {
       store.prepare('UPDATE archive SET data = ? WHERE id = 1').run(Buffer.from(JSON.stringify(initialManifest())))
       store.exec('DELETE FROM files; DELETE FROM backups; COMMIT;')
     } catch (error) { store.exec('ROLLBACK'); throw error }
+    store.exec('PRAGMA wal_checkpoint(TRUNCATE); VACUUM;')
+    await Promise.all([
+      rm(fileParts(['archive.json']), { force: true }),
+      rm(fileParts(['files']), { recursive: true, force: true }),
+      rm(fileParts(['backups']), { recursive: true, force: true }),
+    ])
   })
 }

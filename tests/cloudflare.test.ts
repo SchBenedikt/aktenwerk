@@ -69,3 +69,13 @@ test('Cloudflare HTR keeps a private session and rejects missing setup', async (
   const disconnect = await htrRequest({ request: new Request('https://aktenwerk.test/api/htr/disconnect', { method: 'POST' }), env } as never)
   assert.match(disconnect.headers.get('set-cookie') || '', /HttpOnly; Secure; SameSite=Strict/)
 })
+
+test('Cloudflare API lässt eigene Anfragen hinter Proxy durch und blockiert fremde Seiten', async () => {
+  const env = { AKTENWERK_SESSION_SECRET: 'this-is-a-long-random-test-secret-123456789' }
+  const call = (headers: Record<string, string>) => htrRequest({ request: new Request('https://aktenwerk.test/api/htr/status', { headers }), env } as never)
+  assert.equal((await call({ Origin: 'https://foreign.test' })).status, 403)
+  assert.equal((await call({ Origin: 'https://foreign.test', 'Sec-Fetch-Site': 'cross-site', 'X-Aktenwerk': '1' })).status, 403)
+  assert.equal((await call({ Origin: 'https://foreign.test', 'Sec-Fetch-Site': 'same-origin' })).status, 200)
+  assert.equal((await call({ Origin: 'https://foreign.test', 'X-Aktenwerk': '1' })).status, 200)
+  assert.equal((await call({ Origin: 'https://aktenwerk.test' })).status, 200)
+})

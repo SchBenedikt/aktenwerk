@@ -1,6 +1,7 @@
 type Env = { AKTENWERK_SESSION_SECRET?: string; AKTENWERK_API_ORIGIN?: string; AKTENWERK_CF_ACCESS_CLIENT_ID?: string; AKTENWERK_CF_ACCESS_CLIENT_SECRET?: string }
 type Session = { accessToken: string; refreshToken?: string; expiresAt: number; username: string }
 import { proxyToLocalApp } from '../../lib/local-origin'
+import { originRejection } from '../../lib/origin'
 const tokenUrl = 'https://account.readcoop.eu/auth/realms/readcoop/protocol/openid-connect/token'
 const apiBase = 'https://transkribus.eu/processing/v2/processes'
 const cookieName = 'aktenwerk_htr'
@@ -56,8 +57,8 @@ async function upstream(url: string, session: Session, init: RequestInit = {}) {
 }
 export const onRequest: PagesFunction<Env> = async ({ request, env }) => {
   const url = new URL(request.url)
-  const origin = request.headers.get('origin')
-  if (origin && origin !== url.origin) return fail('Fremde Herkunft nicht erlaubt.', 403)
+  const blocked = originRejection(request)
+  if (blocked) return fail(blocked, 403)
   const local = await proxyToLocalApp(request, env)
   if (local) return local
   const secret = env.AKTENWERK_SESSION_SECRET

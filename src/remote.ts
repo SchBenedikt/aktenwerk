@@ -1,25 +1,41 @@
-import type { ArchiveDocument, Asset, IdFormat } from './storage'
+import type { ArchiveDocument, Asset, IdFormat, PdfCopy } from './storage'
 import { DEFAULT_FORMAT, DEFAULT_TYPES, formatCode, parseDocumentNumber, validateIdFormat } from './storage'
 import type { Person, Relation } from './people'
 import { normalizePerson, validateRelation } from './people'
 import type { ResearchTask } from './research'
 import { normalizeResearchTask, researchSort } from './research'
 import { newId } from './identity'
+import { createAccessPdf } from './pdf'
 
-type StoredAsset = Omit<Asset, 'blob'>
-type StoredDocument = Omit<ArchiveDocument, 'assets'> & { assets: StoredAsset[] }
+type StoredAsset = Omit<Asset, 'blob' | 'remote' | 'remoteUrl' | 'missing' | 'forceUpload'>
+type StoredPdfCopy = Omit<PdfCopy, 'blob' | 'remoteUrl'>
+type StoredDocument = Omit<ArchiveDocument, 'assets' | 'pdfCopy'> & { assets: StoredAsset[]; pdfCopy?: StoredPdfCopy }
 type Manifest = { format: 'aktenwerk-webdav'; version: 2; idFormat: IdFormat; documentTypes: string[]; sequence: number; documents: StoredDocument[]; personSequence: number; people: Person[]; relations: Relation[]; researchTasks: ResearchTask[] }
 type Snapshot = { manifest: Manifest; etag: string | null }
-function toStored(doc: ArchiveDocument): StoredDocument {
-  const { assets, ...rest } = doc
-  return { ...rest, assets: assets.map(({ blob: _blob, ...asset }) => asset) }
+async function loadDocuments(manifest: Manifest): Promise<ArchiveDocument[]> {
+  return manifest.documents.map(doc => ({
+    ...doc,
+    personIds: doc.personIds || [],
+    assets: doc.assets.map(asset => ({ ...asset, blob: new Blob([], { type: asset.type || 'application/octet-stream' }), remote: true, remoteUrl: remoteAssetUrl(doc.id, asset), transcript: asset.transcript || '', ocrText: asset.ocrText || '', notes: asset.notes || '' })),
+    pdfCopy: doc.pdfCopy ? { ...doc.pdfCopy, remoteUrl: remotePdfUrl(doc.id) } : undefined,
+    dateStatus: doc.dateStatus || (doc.year || doc.dateLabel ? 'known' : 'unknown'),
+  })).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 }
-function fileUrl(docId: string, asset: Pick<Asset, 'id' | 'name'>) {
+function toStored(doc: ArchiveDocument): StoredDocument {
+  const { assets, pdfCopy, ...rest } = doc
+  const storedPdf = pdfCopy ? { name: pdfCopy.name, size: pdfCopy.size, createdAt: pdfCopy.createdAt } : undefined
+  return { ...rest, pdfCopy: storedPdf, assets: assets.map(({ blob: _blob, remote: _remote, remoteUrl: _remoteUrl, missing: _missing, forceUpload: _forceUpload, ...asset }) => asset) }
+}
+export function remoteAssetUrl(docId: string, asset: Pick<Asset, 'id' | 'name'>) {
   return `/api/webdav/file?${new URLSearchParams({ doc: docId, asset: asset.id, name: asset.name })}`
 }
+export function remotePdfUrl(docId: string) { return `/api/webdav/pdf?${new URLSearchParams({ doc: docId })}` }
 async function api(url: string, options?: RequestInit): Promise<Response> {
-  const response = await fetch(url, { ...options, cache: 'no-store' })
-  const expectsJson = !url.startsWith('/api/webdav/file?') || Boolean(options?.method && options.method !== 'GET')
+  const headers = new Headers(options?.headers)
+  headers.set('X-Aktenwerk', '1')
+  const response = await fetch(url, { ...options, cache: 'no-store', headers })
+  const binaryGet = (url.startsWith('/api/webdav/file?') || url.startsWith('/api/webdav/pdf?')) && (!options?.method || options.method === 'GET')
+  const expectsJson = !binaryGet
   if (expectsJson && !response.headers.get('content-type')?.includes('application/json')) throw new Error(response.status === 401 || response.status === 403 ? 'Die Archiv-API ist durch Cloudflare Access gesperrt. Bitte dort anmelden und die Seite neu laden.' : 'Archiv-API fehlt auf dieser Website. Cloudflare Pages benötigt die Functions und einen R2- oder WebDAV-Speicher.')
   if (!response.ok) {
     const data = await response.json().catch(() => ({}))
@@ -36,53 +52,148 @@ async function putSnapshot(manifest: Manifest, etag: string | null) {
   await api('/api/webdav/snapshot', { method: 'PUT', headers: { 'Content-Type': 'application/json', ...(etag ? { 'If-Match': etag } : {}) }, body: JSON.stringify(manifest) })
 }
 async function upload(docId: string, asset: Asset) {
-  await api(fileUrl(docId, asset), { method: 'PUT', headers: { 'Content-Type': asset.type }, body: asset.blob })
+  await api(remoteAssetUrl(docId, asset), { method: 'PUT', headers: { 'Content-Type': asset.type }, body: asset.blob })
 }
 async function remove(docId: string, asset: Pick<Asset, 'id' | 'name'>) {
-  await api(fileUrl(docId, asset), { method: 'DELETE' })
+  await api(remoteAssetUrl(docId, asset), { method: 'DELETE' })
+}
+async function uploadPdf(docId: string, blob: Blob) { await api(remotePdfUrl(docId), { method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, body: blob }) }
+async function removePdf(docId: string) { await api(remotePdfUrl(docId), { method: 'DELETE' }) }
+export async function remoteLoadAsset(docId: string, asset: Asset): Promise<Asset> {
+  if (!asset.remote && !asset.missing) return asset
+  try { return { ...asset, blob: await (await api(remoteAssetUrl(docId, asset))).blob(), remote: false, missing: false } }
+  catch (error) {
+    if (error instanceof Error && /Datei .*nicht gefunden/.test(error.message)) return { ...asset, blob: new Blob([], { type: asset.type }), remote: false, missing: true }
+    throw error
+  }
+}
+export async function remoteHydrateDocuments(documents: ArchiveDocument[], progress?: (value: number) => void): Promise<ArchiveDocument[]> {
+  const total = documents.reduce((count, doc) => count + doc.assets.length + (doc.pdfCopy ? 1 : 0), 0)
+  let done = 0
+  const hydrated: ArchiveDocument[] = []
+  for (const doc of documents) {
+    const assets = await Promise.all(doc.assets.map(async asset => {
+      const loaded = await remoteLoadAsset(doc.id, asset)
+      if (loaded.missing) throw new Error(`Originaldatei ${doc.code} · ${asset.name} fehlt auf dem Server.`)
+      done++; progress?.(total ? done / total : 1)
+      return loaded
+    }))
+    let pdfCopy = doc.pdfCopy
+    if (pdfCopy && !pdfCopy.blob) {
+      try {
+        const response = await api(remotePdfUrl(doc.id))
+        const blob = await response.blob()
+        pdfCopy = blob.size ? { ...pdfCopy, blob } : undefined
+      } catch { pdfCopy = undefined }
+      done++; progress?.(total ? done / total : 1)
+    }
+    hydrated.push({ ...doc, assets, pdfCopy })
+  }
+  return hydrated
+}
+export async function remoteEnsurePdfCopy(document: ArchiveDocument): Promise<ArchiveDocument> {
+  if (!document.assets.length) return document
+  if (document.pdfCopy?.blob) return document
+  if (document.pdfCopy) {
+    try {
+      const blob = await (await api(remotePdfUrl(document.id))).blob()
+      if (blob.size) return { ...document, pdfCopy: { ...document.pdfCopy, blob } }
+    } catch { /* Regenerate a missing or unreadable derived copy from the originals. */ }
+  }
+  if (document.assets.length === 1 && document.assets[0].type === 'application/pdf') {
+    const asset = await remoteLoadAsset(document.id, document.assets[0])
+    if (asset.missing || !asset.blob.size) throw new Error(`Original-PDF für ${document.code} fehlt.`)
+    return { ...document, assets: [asset], pdfCopy: { name: asset.name, size: asset.size, createdAt: document.updatedAt, blob: asset.blob, remoteUrl: remotePdfUrl(document.id) } }
+  }
+  const assets = await Promise.all(document.assets.map(asset => remoteLoadAsset(document.id, asset)))
+  if (assets.some(asset => asset.missing)) throw new Error(`PDF für ${document.code} nicht möglich: Eine Originaldatei fehlt.`)
+  let pdf: Blob | null = null
+  try { pdf = await createAccessPdf(assets.map(asset => new File([asset.blob], asset.name, { type: asset.type })), document.title) } catch { pdf = null }
+  if (!pdf) return document
+  await uploadPdf(document.id, pdf)
+  const { manifest, etag } = await snapshot()
+  const pdfCopy: PdfCopy = { name: document.pdfCopy?.name || `${document.code.replaceAll('/', '-')}.pdf`, size: pdf.size, createdAt: new Date().toISOString(), blob: pdf, remoteUrl: remotePdfUrl(document.id) }
+  manifest.documents = manifest.documents.map(item => item.id === document.id ? { ...item, pdfCopy: { name: pdfCopy.name, size: pdfCopy.size, createdAt: pdfCopy.createdAt } } : item)
+  await putSnapshot(manifest, etag)
+  return { ...document, assets, pdfCopy }
 }
 export async function remoteListDocuments(): Promise<ArchiveDocument[]> {
   const { manifest } = await snapshot()
-  const docs: ArchiveDocument[] = []
-  for (const doc of manifest.documents) {
-    const assets: Asset[] = []
-    for (const asset of doc.assets) {
-      const response = await api(fileUrl(doc.id, asset))
-      assets.push({ ...asset, blob: await response.blob(), transcript: asset.transcript || '', ocrText: asset.ocrText || '', notes: asset.notes || '' })
-    }
-    docs.push({ ...doc, personIds: doc.personIds || [], assets, dateStatus: doc.dateStatus || (doc.year || doc.dateLabel ? 'known' : 'unknown') })
+  return loadDocuments(manifest)
+}
+export async function remoteLoadArchive(): Promise<{ documents: ArchiveDocument[]; people: Person[]; relations: Relation[]; researchTasks: ResearchTask[]; idFormat: IdFormat; documentTypes: string[]; revision: string }> {
+  const current = await snapshot()
+  return {
+    documents: await loadDocuments(current.manifest),
+    people: current.manifest.people,
+    relations: current.manifest.relations,
+    researchTasks: [...current.manifest.researchTasks].sort(researchSort),
+    idFormat: current.manifest.idFormat || DEFAULT_FORMAT,
+    documentTypes: current.manifest.documentTypes || DEFAULT_TYPES,
+    revision: current.etag || JSON.stringify(current.manifest),
   }
-  return docs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 }
 export async function remoteGetIdFormat(): Promise<IdFormat> { return (await snapshot()).manifest.idFormat || DEFAULT_FORMAT }
 export async function remoteGetDocumentTypes(): Promise<string[]> { return (await snapshot()).manifest.documentTypes || DEFAULT_TYPES }
 function assetFromFile(file: File): Asset {
   return { id: newId(), name: file.name, type: file.type || 'application/octet-stream', size: file.size, blob: file, transcript: '', ocrText: '', notes: '' }
 }
-export async function remoteCreateDocument(files: File[], values: Partial<ArchiveDocument>): Promise<ArchiveDocument> {
+export async function remoteCreateDocument(files: File[], values: Partial<ArchiveDocument>, onProgress?: (label: string) => void): Promise<ArchiveDocument> {
   const { manifest, etag } = await snapshot()
   const format = manifest.idFormat || DEFAULT_FORMAT
   const number = Math.max(format.nextNumber, manifest.sequence + 1)
   const now = new Date().toISOString()
+  const code = formatCode(number, format)
+  const title = values.title?.trim() || code
+  const singlePdf = files.length === 1 && files[0].type === 'application/pdf'
+  const pdfName = `${formatCode(number, format).replaceAll('/', '-')}.pdf`
   const doc: ArchiveDocument = {
-    id: newId(), number, code: formatCode(number, format),
-    title: values.title?.trim() || 'Unbenanntes Dokument', kind: values.kind || 'Sonstiges',
+    id: newId(), number, code,
+    title, kind: values.kind || 'Sonstiges',
     dateLabel: values.dateLabel || '', year: values.year || '', dateStatus: values.dateStatus || (values.year ? 'known' : 'unknown'),
     place: values.place || '', people: values.people || [], personIds: values.personIds || [], tags: values.tags || [], source: values.source || '', reference: values.reference || '',
     summary: values.summary || '', notes: values.notes || '', transcript: '', ocrText: '', stage: 'captured',
-    assets: files.map(assetFromFile), createdAt: now, updatedAt: now,
+    description: values.description,
+    assets: files.map(assetFromFile), pdfCopy: undefined, createdAt: now, updatedAt: now,
   }
   const uploaded: Asset[] = []
+  const total = doc.assets.length
+  let finished = 0
+  const tick = () => { finished++; if (total) onProgress?.(`Datei ${finished} von ${total} wird gesichert …`) }
   try {
-    for (const asset of doc.assets) { await upload(doc.id, asset); uploaded.push(asset) }
+    const transfers = await Promise.allSettled(doc.assets.map(async asset => { await upload(doc.id, asset); uploaded.push(asset); tick() }))
+    const failed = transfers.find(result => result.status === 'rejected')
+    if (failed?.status === 'rejected') throw failed.reason
     manifest.documents.push(toStored(doc))
     manifest.idFormat = { ...format, nextNumber: number + 1 }
     manifest.sequence = number
+    onProgress?.('Metadaten werden gesichert …')
     await putSnapshot(manifest, etag)
-    return doc
-  } catch (error) { for (const asset of uploaded) await remove(doc.id, asset).catch(() => {}); throw error }
+  } catch (error) {
+    for (const asset of uploaded) await remove(doc.id, asset).catch(() => {})
+    throw error
+  }
+  let pdfCopy: ArchiveDocument['pdfCopy']
+  if (!singlePdf) {
+    onProgress?.('PDF-Nutzungskopie wird erstellt …')
+    let pdf: Blob | null = null
+    try { pdf = await createAccessPdf(files, title) } catch { pdf = null }
+    if (pdf) {
+      try {
+        await uploadPdf(doc.id, pdf)
+        const fresh = await snapshot()
+        if (fresh.manifest.documents.some(item => item.id === doc.id)) {
+          const storedCopy = { name: pdfName, size: pdf.size, createdAt: now }
+          fresh.manifest.documents = fresh.manifest.documents.map(item => item.id === doc.id ? { ...item, pdfCopy: storedCopy } : item)
+          await putSnapshot(fresh.manifest, fresh.etag)
+          pdfCopy = { ...storedCopy, remoteUrl: remotePdfUrl(doc.id) }
+        } else await removePdf(doc.id).catch(() => {})
+      } catch { await removePdf(doc.id).catch(() => {}) }
+    }
+  }
+  return { ...doc, pdfCopy }
 }
-export async function remoteSaveDocument(doc: ArchiveDocument) {
+export async function remoteSaveDocument(doc: ArchiveDocument, conflictRetry = 0) {
   const { manifest, etag } = await snapshot()
   const old = manifest.documents.find(item => item.id === doc.id)
   if (!old) throw new Error('Dokument im WebDAV-Archiv nicht gefunden.')
@@ -90,11 +201,38 @@ export async function remoteSaveDocument(doc: ArchiveDocument) {
   const newIds = new Set(doc.assets.map(asset => asset.id))
   const uploaded: Asset[] = []
   try {
-    for (const asset of doc.assets) if (!oldIds.has(asset.id)) { await upload(doc.id, asset); uploaded.push(asset) }
-    manifest.documents = manifest.documents.map(item => item.id === doc.id ? toStored({ ...doc, updatedAt: new Date().toISOString() }) : item)
+    for (const asset of doc.assets) if (!oldIds.has(asset.id) || asset.forceUpload) { await upload(doc.id, asset); uploaded.push(asset) }
+    let saved = { ...doc, updatedAt: new Date().toISOString() }
+    const pagesChanged = old.assets.map(asset => asset.id).join('|') !== doc.assets.map(asset => asset.id).join('|')
+    if (pagesChanged && doc.assets.length) {
+      if (doc.assets.length === 1 && doc.assets[0].type === 'application/pdf') {
+        if (old.pdfCopy) await removePdf(doc.id).catch(() => {})
+        saved = { ...saved, pdfCopy: undefined }
+      } else {
+        const assets = await Promise.all(doc.assets.map(asset => remoteLoadAsset(doc.id, asset)))
+        if (assets.some(asset => asset.missing)) throw new Error('Eine Originaldatei fehlt; die PDF-Nutzungskopie konnte nicht erneuert werden.')
+        let pdf: Blob | null = null
+        try { pdf = await createAccessPdf(assets.map(asset => new File([asset.blob], asset.name, { type: asset.type })), doc.title) } catch { pdf = null }
+        if (pdf) {
+          await uploadPdf(doc.id, pdf)
+          saved = { ...saved, pdfCopy: { name: doc.pdfCopy?.name || `${doc.code.replaceAll('/', '-')}.pdf`, size: pdf.size, createdAt: new Date().toISOString(), remoteUrl: remotePdfUrl(doc.id) } }
+        }
+      }
+    }
+    if (pagesChanged && !doc.assets.length) { await removePdf(doc.id).catch(() => {}); saved = { ...saved, pdfCopy: undefined } }
+    manifest.documents = manifest.documents.map(item => item.id === doc.id ? toStored(saved) : item)
     await putSnapshot(manifest, etag)
     for (const asset of old.assets) if (!newIds.has(asset.id)) await remove(doc.id, asset).catch(() => {})
-  } catch (error) { for (const asset of uploaded) await remove(doc.id, asset).catch(() => {}); throw error }
+  } catch (error) {
+    for (const asset of uploaded) await remove(doc.id, asset).catch(() => {})
+    const message = error instanceof Error ? error.message : String(error)
+    // A different tab may have changed the archive after our snapshot was read.
+    // Re-read it and apply this document once more, preserving unrelated records.
+    if (conflictRetry < 2 && /gleichzeitig geändert|anderswo geändert|in einem anderen Tab geändert/i.test(message)) {
+      return remoteSaveDocument(doc, conflictRetry + 1)
+    }
+    throw error
+  }
 }
 export async function remoteDeleteDocument(id: string) {
   const { manifest, etag } = await snapshot()
@@ -105,6 +243,7 @@ export async function remoteDeleteDocument(id: string) {
   manifest.researchTasks = manifest.researchTasks.map(task => ({ ...task, documentIds: task.documentIds.filter(documentId => documentId !== id) }))
   await putSnapshot(manifest, etag)
   for (const asset of old.assets) await remove(id, asset).catch(() => {})
+  if (old.pdfCopy) await removePdf(id).catch(() => {})
 }
 export async function remoteSaveIdFormat(value: IdFormat): Promise<IdFormat> {
   const format = validateIdFormat(value)
@@ -146,9 +285,10 @@ export async function remoteRestoreDocuments(imported: ArchiveDocument[], import
   const overwritten: Array<{ docId: string; asset: Asset }> = []
   try {
     for (const doc of updates) for (const asset of doc.assets) {
+      if (asset.missing) continue
       const old = existing.find(item => item.id === doc.id)?.assets.find(item => item.id === asset.id)
       if (old) {
-        const response = await api(fileUrl(doc.id, old))
+        const response = await api(remoteAssetUrl(doc.id, old))
         overwritten.push({ docId: doc.id, asset: { ...asset, name: old.name, type: old.type, blob: await response.blob() } })
       }
       await upload(doc.id, asset)
@@ -196,6 +336,10 @@ export async function remoteRestoreDocuments(imported: ArchiveDocument[], import
 export async function remoteListPeople(): Promise<{ people: Person[]; relations: Relation[] }> {
   const { manifest } = await snapshot()
   return { people: manifest.people, relations: manifest.relations }
+}
+export async function remoteGetRevision(): Promise<string> {
+  const result = await (await api('/api/webdav/revision')).json()
+  return result.revision
 }
 export async function remoteCreatePerson(name: string): Promise<Person> {
   const trimmed = name.trim()
@@ -246,7 +390,7 @@ export async function remoteCreateResearchTask(title: string): Promise<ResearchT
   if (!title.trim()) throw new Error('Bitte eine Forschungsfrage benennen.')
   const { manifest, etag } = await snapshot()
   const now = new Date().toISOString()
-  const task: ResearchTask = { id: newId(), title: title.trim(), question: '', status: 'open', priority: 'normal', personIds: [], documentIds: [], nextStep: '', finding: '', createdAt: now, updatedAt: now }
+  const task: ResearchTask = { id: newId(), title: title.trim(), question: '', status: 'open', priority: 'normal', personIds: [], documentIds: [], nextStep: '', finding: '', sourceAssessments: [], createdAt: now, updatedAt: now }
   manifest.researchTasks.push(task)
   await putSnapshot(manifest, etag)
   return task

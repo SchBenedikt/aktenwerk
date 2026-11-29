@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { createServer as httpServer } from 'node:http'
 import { once } from 'node:events'
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm, readFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createServer as viteServer } from 'vite'
@@ -33,7 +34,8 @@ test('WebDAV creates archive, stores files, protects conflicting edits, and disc
     if (req.method === 'GET') {
       const data = files.get(path)
       if (!data) { res.writeHead(404); res.end(); return }
-      res.writeHead(200, { ETag: `"${createHash('sha1').update(data).digest('hex')}"`, 'Content-Type': path.endsWith('.json') ? 'application/json' : 'image/png' }); res.end(data); return
+      const etag = `"${createHash('sha1').update(data).digest('hex')}${path.endsWith('.json') ? '-gzip' : ''}"`
+      res.writeHead(200, { ETag: etag, 'Content-Type': path.endsWith('.json') ? 'application/json' : 'image/png' }); res.end(data); return
     }
     if (req.method === 'DELETE') { files.delete(path); res.writeHead(204); res.end(); return }
     res.writeHead(405); res.end()
@@ -48,6 +50,9 @@ test('WebDAV creates archive, stores files, protects conflicting edits, and disc
   try {
     const connect = await fetch(`${base}/api/webdav/connect`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: `http://127.0.0.1:${davPort}/dav/`, folder: 'Aktenwerk', username: 'tester', password: 'secret' }) })
     assert.equal(connect.status, 200, await connect.text())
+    const settingsDb = new DatabaseSync(path.join(localDirectory, 'archive.sqlite'))
+    const savedConnection = settingsDb.prepare("SELECT value FROM metadata WHERE key = 'webdav_connection'").get() as { value: string }
+    assert.deepEqual(JSON.parse(savedConnection.value), { url: `http://127.0.0.1:${davPort}/dav/`, folder: 'Aktenwerk', username: 'tester', password: 'secret' })
     const snapshot = await (await fetch(`${base}/api/webdav/snapshot`)).json()
     assert.equal(snapshot.manifest.format, 'aktenwerk-webdav')
     const assetPath = `${base}/api/webdav/file?doc=doc-1&asset=asset-1&name=seite.png`
@@ -89,7 +94,11 @@ test('WebDAV creates archive, stores files, protects conflicting edits, and disc
     const question = await remoteCreateResearchTask('Wer war Anna Müller?')
     await remoteSaveResearchTask({ ...question, personIds: [first.id, second.id], documentIds: [document.id], question: 'Gleicher Name, verschiedene Personen?', status: 'working', priority: 'high' })
     assert.deepEqual((await remoteListResearchTasks())[0].personIds, [first.id, second.id])
-    assert.deepEqual(JSON.parse(files.get('/dav/Aktenwerk/archive.json')!.toString()).people.map((person: { name: string }) => person.name), ['Anna Müller', 'Anna Müller', 'Karl Müller'])
+    const rawIndex = JSON.parse(files.get('/dav/Aktenwerk/archive.json')!.toString())
+    assert.equal(rawIndex.storage, 'split-v1')
+    assert.equal(Object.keys(rawIndex.records.people).length, 3)
+    const storedManifest = await (await fetch(`${base}/api/webdav/snapshot`)).json() as { manifest: { people: { name: string }[] } }
+    assert.deepEqual(storedManifest.manifest.people.map(person => person.name), ['Anna Müller', 'Anna Müller', 'Karl Müller'])
     const imported = { ...second, id: 'imported-person', number: second.number, code: second.code, name: 'Anna Müller aus einem zweiten Bestand' }
     await remoteRestoreDocuments([], undefined, undefined, [imported], [], [{ ...question, id: 'imported-question', title: 'Zweite Identitätsfrage', personIds: [imported.id, first.id], documentIds: [document.id] }])
     const afterImport = await remoteListPeople()
@@ -101,19 +110,25 @@ test('WebDAV creates archive, stores files, protects conflicting edits, and disc
     assert.equal(files.has('/dav/Aktenwerk/files/doc-1/asset-1-seite.png'), false)
     assert.equal((await fetch(`${base}/api/webdav/disconnect`, { method: 'POST' })).status, 200)
     assert.equal((await (await fetch(`${base}/api/webdav/status`)).json()).mode, 'local')
-    const localDoc = await (await import('../src/remote')).remoteCreateDocument([new File(['local-scan'], 'local.png', { type: 'image/png' })], { title: 'Lokaler Brief' })
-    assert.equal((await (await import('../src/remote')).remoteListDocuments())[0].title, 'Lokaler Brief')
-    assert.ok((await readFile(path.join(localDirectory, 'archive.json'), 'utf8')).includes(localDoc.id))
-    assert.equal((await readFile(path.join(localDirectory, 'files', localDoc.id, `${localDoc.assets[0].id}--local.png`))).toString(), 'local-scan')
+    const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+    const localDoc = await (await import('../src/remote')).remoteCreateDocument([new File([pixel], 'local.png', { type: 'image/png' })], { title: '' })
+    assert.equal((await (await import('../src/remote')).remoteListDocuments())[0].title, localDoc.code)
+    const localDb = new DatabaseSync(path.join(localDirectory, 'archive.sqlite'))
+    const localArchive = localDb.prepare('SELECT data FROM archive WHERE id = 1').get() as { data: Uint8Array }
+    assert.ok(Buffer.from(localArchive.data).toString('utf8').includes(localDoc.id))
+    const localFile = localDb.prepare('SELECT data FROM files WHERE path = ?').get(`${localDoc.id}/${localDoc.assets[0].id}--local.png`) as { data: Uint8Array }
+    assert.deepEqual(Buffer.from(localFile.data), pixel)
+    assert.ok(localDb.prepare('SELECT data FROM files WHERE path = ?').get(`derived/${localDoc.id}/document.pdf`))
     const remote = await import('../src/remote')
     const localPerson = await remote.remoteCreatePerson('Maria Test')
     const localQuestion = await remote.remoteCreateResearchTask('Welches Datum?')
-    const localDocuments = await remote.remoteListDocuments()
+    const localDocuments = await remote.remoteHydrateDocuments(await remote.remoteListDocuments())
     const localPeople = await remote.remoteListPeople()
     const localTasks = await remote.remoteListResearchTasks()
     await remote.connectWebDav({ url: `http://127.0.0.1:${davPort}/dav/`, folder: 'Aktenwerk', username: 'tester', password: 'secret' })
     await remote.remoteRestoreDocuments(localDocuments, undefined, undefined, localPeople.people, localPeople.relations, localTasks)
-    assert.equal((await remote.remoteListDocuments()).find(doc => doc.id === localDoc.id)?.assets[0].blob.size, 10)
+    const restoredDocument = (await remote.remoteListDocuments()).find(doc => doc.id === localDoc.id)!
+    assert.equal((await remote.remoteLoadAsset(restoredDocument.id, restoredDocument.assets[0])).blob.size, pixel.length)
     assert.ok((await remote.remoteListPeople()).people.some(person => person.id === localPerson.id))
     assert.ok((await remote.remoteListResearchTasks()).some(task => task.id === localQuestion.id))
     const { buildBackup } = await import('../src/backup')

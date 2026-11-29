@@ -1,5 +1,13 @@
 export type ResearchStatus = 'open' | 'working' | 'answered'
 export type ResearchPriority = 'normal' | 'high'
+export type SourceAssessment = {
+  documentId: string
+  citation: string
+  sourceForm: 'original' | 'copy' | 'transcript' | 'unknown'
+  information: 'firsthand' | 'secondhand' | 'unknown'
+  evidence: 'unknown' | 'direct' | 'indirect' | 'negative'
+  limits: string
+}
 
 export type ResearchTask = {
   id: string
@@ -11,6 +19,12 @@ export type ResearchTask = {
   documentIds: string[]
   nextStep: string
   finding: string
+  sourceAssessments?: SourceAssessment[]
+  hypothesis?: string
+  method?: string
+  conflicts?: string
+  confidence?: 'open' | 'tentative' | 'supported'
+  journal?: { id: string; date: string; action: string; result: string }[]
   createdAt: string
   updatedAt: string
 }
@@ -25,6 +39,12 @@ export function normalizeResearchTask(task: ResearchTask): ResearchTask {
     documentIds: task.documentIds || [],
     nextStep: task.nextStep || '',
     finding: task.finding || '',
+    hypothesis: task.hypothesis || '',
+    method: task.method || '',
+    conflicts: task.conflicts || '',
+    confidence: task.confidence || 'open',
+    journal: task.journal || [],
+    sourceAssessments: (task.sourceAssessments || []).filter(item => (task.documentIds || []).includes(item.documentId)),
   }
 }
 

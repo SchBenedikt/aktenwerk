@@ -4,6 +4,7 @@ import type { ArchiveDocument } from './storage'
 import type { DatePrecision, Person, Relation, RelationType } from './people'
 import { connectedGroups, lifeLabel, personSort, yearOf } from './people'
 import { newId } from './identity'
+import { assetPreview } from './preview'
 
 type Props = {
   people: Person[]; relations: Relation[]; docs: ArchiveDocument[]
@@ -20,11 +21,18 @@ type Props = {
 const split = (value: string) => value.split(',').map(item => item.trim()).filter(Boolean)
 function PortraitPreview({ asset }: { asset?: ArchiveDocument['assets'][number] }) {
   const [url, setUrl] = useState('')
-  useEffect(() => { if (!asset) { setUrl(''); return }; const next = URL.createObjectURL(asset.blob); setUrl(next); return () => URL.revokeObjectURL(next) }, [asset?.id, asset?.blob])
+  useEffect(() => {
+    setUrl('')
+    if (!asset) return
+    let alive = true
+    let release: (() => void) | undefined
+    assetPreview(asset).then(preview => { if (!alive) { preview.revoke(); return } setUrl(preview.url); release = preview.revoke }).catch(() => { if (alive) setUrl('') })
+    return () => { alive = false; release?.() }
+  }, [asset?.id, asset?.blob, asset?.remote, asset?.size, asset?.remoteUrl])
   return asset && url ? <img className="person-portrait" src={url} alt={`Profilbild aus ${asset.name}`} /> : <div className="person-portrait empty"><UsersRound size={35} /><span>Noch kein Bild ausgewählt</span></div>
 }
 function DateField({ label, value, onChange }: { label: string; value: Person['birth']; onChange: (value: Person['birth']) => void }) {
-  return <div className="field"><label>{label}</label><div className="date-fields"><select aria-label={`${label} Genauigkeit`} value={value.precision} onChange={e => onChange({ ...value, precision: e.target.value as DatePrecision, value: e.target.value === 'unknown' ? '' : value.value })}><option value="unknown">Unbekannt</option><option value="exact">Genau</option><option value="approx">Ungefähr</option><option value="range">Zeitraum</option></select><input aria-label={`${label} Angabe`} disabled={value.precision === 'unknown'} value={value.value} onChange={e => onChange({ ...value, value: e.target.value })} placeholder="z. B. 1887, ca. 1887 oder 1880–1890" /></div></div>
+  return <div className="field"><label>{label}</label><div className="date-fields"><select aria-label={`${label} Genauigkeit`} value={value.precision} onChange={e => onChange({ ...value, precision: e.target.value as DatePrecision, value: value.value })}><option value="unknown">Unbekannt</option><option value="exact">Genau</option><option value="approx">Ungefähr</option><option value="range">Zeitraum</option></select><input aria-label={`${label} Angabe`} disabled={value.precision === 'unknown'} value={value.value} onChange={e => onChange({ ...value, value: e.target.value })} placeholder="z. B. 1887, ca. 1887 oder 1880–1890" /></div></div>
 }
 function TreeDiagram({ group, relations, open }: { group: Person[]; relations: Relation[]; open: (person: Person) => void }) {
   const groupIds = new Set(group.map(person => person.id))

@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { rejectOrigin } from './origin'
 import { Buffer } from 'node:buffer'
 import type { Plugin } from 'vite'
 
@@ -42,8 +43,8 @@ async function upstream(url: string, init: RequestInit = {}) {
   return data as Record<string, unknown>
 }
 async function route(req: IncomingMessage, res: ServerResponse) {
-  const origin = req.headers.origin
-  if (origin && new URL(origin).host !== req.headers.host) { send(res, 403, { error: 'Fremde Herkunft nicht erlaubt.' }); return }
+  const blocked = rejectOrigin(req)
+  if (blocked) { send(res, 403, { error: blocked }); return }
   const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`)
   if (url.pathname === '/api/htr/status' && req.method === 'GET') { send(res, 200, { connected: Boolean(session), username: session?.username }); return }
   if (url.pathname === '/api/htr/connect' && req.method === 'POST') {

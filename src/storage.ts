@@ -3,12 +3,18 @@ import type { ResearchTask } from './research'
 import { newId } from './identity'
 
 export type Stage = 'captured' | 'described' | 'transcribed' | 'verified'
-export type Asset = { id: string; name: string; type: string; size: number; blob: Blob; transcript: string; ocrText: string; notes: string }
+export type Asset = { id: string; name: string; type: string; size: number; blob: Blob; transcript: string; ocrText: string; notes: string; reviewedAt?: string; remote?: boolean; remoteUrl?: string; missing?: boolean; forceUpload?: boolean }
+export type SourceDescription = {
+  repository: string; collection: string; creator: string; folio: string
+  sourceUrl: string; accessedAt: string; citation: string; critique: string; transcriptionPolicy: string
+}
+export type PdfCopy = { name: string; size: number; createdAt: string; blob?: Blob; remoteUrl?: string }
 export type ArchiveDocument = {
   id: string; number: number; code: string; title: string; kind: string
   dateLabel: string; year: string; dateStatus: 'known' | 'approx' | 'unknown'; place: string; people: string[]; personIds: string[]; tags: string[]
   source: string; reference: string; summary: string; notes: string
-  transcript: string; ocrText: string; stage: Stage; assets: Asset[]
+  description?: SourceDescription
+  transcript: string; ocrText: string; stage: Stage; assets: Asset[]; pdfCopy?: PdfCopy
   createdAt: string; updatedAt: string
 }
 export type IdFormat = { prefix: string; separator: string; padding: number; nextNumber: number }
@@ -32,7 +38,7 @@ export async function getIdFormat(): Promise<IdFormat> { return (await import('.
 export async function getDocumentTypes(): Promise<string[]> { return (await import('./remote')).remoteGetDocumentTypes() }
 export async function saveDocumentTypes(types: string[], rename?: { from: string; to: string }): Promise<string[]> { return (await import('./remote')).remoteSaveDocumentTypes(types, rename) }
 export async function saveIdFormat(value: IdFormat): Promise<IdFormat> { return (await import('./remote')).remoteSaveIdFormat(value) }
-export async function createDocument(files: File[], values: Partial<ArchiveDocument>): Promise<ArchiveDocument> { return (await import('./remote')).remoteCreateDocument(files, values) }
+export async function createDocument(files: File[], values: Partial<ArchiveDocument>, onProgress?: (label: string) => void): Promise<ArchiveDocument> { return (await import('./remote')).remoteCreateDocument(files, values, onProgress) }
 export async function saveDocument(doc: ArchiveDocument): Promise<void> { return (await import('./remote')).remoteSaveDocument(doc) }
 export async function deleteDocument(id: string): Promise<void> { return (await import('./remote')).remoteDeleteDocument(id) }
 export async function addAssets(doc: ArchiveDocument, files: File[]): Promise<ArchiveDocument> {
