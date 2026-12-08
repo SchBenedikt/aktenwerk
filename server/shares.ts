@@ -2,7 +2,6 @@ import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypt
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
 import { database, readFile, readSnapshot } from './db'
-import { normalizeProject, type Project, type SourceCandidate } from '../src/projects'
 
 export type ShareSettings = {
   showNotes: boolean
@@ -183,7 +182,42 @@ async function shareRow(id: string): Promise<ShareRow | null> {
   return row || null
 }
 
-type ShareAccess = { row: ShareRow; project: Project }
+type ServerCandidate = {
+  id: string; code: string; title: string; kind: string; repository: string; reference: string; url: string; note: string; status: string; documentId: string
+}
+type ServerProject = {
+  id: string; code: string; name: string; question: string; note: string; createdAt: string; updatedAt: string; candidates: ServerCandidate[]
+}
+
+// Das Laufzeitimage enthält bewusst kein Frontend-Quellverzeichnis. Die
+// Freigabe normalisiert Projektfelder daher serverseitig selbst.
+function normalizeProject(value: Record<string, unknown> | undefined): ServerProject {
+  const project = (value || {}) as Record<string, unknown>
+  const candidates = Array.isArray(project.candidates) ? project.candidates as Array<Record<string, unknown>> : []
+  return {
+    id: String(project.id || ''),
+    code: String(project.code || ''),
+    name: String(project.name || ''),
+    question: String(project.question || ''),
+    note: String(project.note || ''),
+    createdAt: String(project.createdAt || ''),
+    updatedAt: String(project.updatedAt || ''),
+    candidates: candidates.map((candidate, index) => ({
+      id: String(candidate.id || ''),
+      code: String(candidate.code || `Q${index + 1}`),
+      title: String(candidate.title || ''),
+      kind: String(candidate.kind || 'Sonstiges'),
+      repository: String(candidate.repository || ''),
+      reference: String(candidate.reference || ''),
+      url: String(candidate.url || ''),
+      note: String(candidate.note || ''),
+      status: String(candidate.status || (candidate.documentId ? 'linked' : 'idea')),
+      documentId: String(candidate.documentId || ''),
+    })),
+  }
+}
+
+type ShareAccess = { row: ShareRow; project: ServerProject }
 
 async function openShare(id: string, password: string): Promise<ShareAccess> {
   const row = await shareRow(id)
@@ -197,7 +231,7 @@ async function openShare(id: string, password: string): Promise<ShareAccess> {
     }
   }
   const manifest = (await readSnapshot()).manifest
-  const raw = (manifest.projects || []).find(project => project.id === row.project_id) as Project | undefined
+  const raw = (manifest.projects || []).find(project => project.id === row.project_id) as Record<string, unknown> | undefined
   if (!raw) throw Object.assign(new Error('Das freigegebene Projekt wurde gelöscht.'), { status: 404 })
   return { row, project: normalizeProject(raw) }
 }
@@ -241,7 +275,7 @@ async function viewOf(access: ShareAccess): Promise<ShareView> {
   })
   let sources: SharedSource[] = []
   if (settings.showSources) {
-    const linked = new Set(project.candidates.map((candidate: SourceCandidate) => candidate.documentId).filter(Boolean))
+    const linked = new Set(project.candidates.map(candidate => candidate.documentId).filter(Boolean))
     sources = (manifest.documents as Array<Record<string, unknown>>)
       .filter(document => linked.has(String(document.id)))
       .map(document => sourceOf(document, settings.allowDownloads))
@@ -285,7 +319,7 @@ async function handleFile(req: IncomingMessage, res: ServerResponse, id: string,
   if (!settingsOf(row).allowDownloads) { sendJson(res, 403, { error: 'Downloads sind für diese Freigabe nicht erlaubt.' }); return }
   if (url.searchParams.get('key') !== shareDownloadKey(id)) { sendJson(res, 403, { error: 'Kein Zugriff auf diese Datei.' }); return }
   const manifest = (await readSnapshot()).manifest
-  const raw = (manifest.projects || []).find(project => project.id === row.project_id) as Project | undefined
+  const raw = (manifest.projects || []).find(project => project.id === row.project_id) as Record<string, unknown> | undefined
   if (!raw) { sendJson(res, 404, { error: 'Das freigegebene Projekt wurde gelöscht.' }); return }
   const project = normalizeProject(raw)
   const docId = safeSegment(url.searchParams.get('doc'))
