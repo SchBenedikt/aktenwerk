@@ -2,8 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DEFAULT_FORMAT } from '../src/storage'
 import { buildBackup, inspectBackup } from '../src/backup'
-import { linkCandidate, normalizeProject, projectStats, type Project } from '../src/projects'
-import { remoteCreateProject, remoteSaveProject } from '../src/remote'
+import { linkCandidate, normalizeProject, openCandidates, projectStats, type Project } from '../src/projects'
+import { remoteCreateProject, remoteDeleteProject, remoteDeleteResearchTask, remoteSaveProject } from '../src/remote'
 
 const now = '2026-12-08T10:00:00.000Z'
 
@@ -26,14 +26,15 @@ const snapshot = (projects: Project[], documents: Array<{ id: string; code?: str
   personSequence: 0, people: [], relations: [], researchTasks: [], projectSequence: projects.length ? 1 : 0, projects,
 })
 
-function mockFetch(manifest: unknown) {
+function mockFetch(initial: unknown) {
+  let manifest = initial
   let saved: any = null
   const realFetch = globalThis.fetch
   globalThis.fetch = (async (input: RequestInfo | URL, options?: RequestInit) => {
     const url = String(input)
     const json = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } })
     if (url === '/api/archive/snapshot' && (!options?.method || options.method === 'GET')) return json({ manifest, etag: 'etag-1' })
-    if (url === '/api/archive/snapshot' && options?.method === 'PUT') { saved = JSON.parse(String(options.body)); return json({ saved: true }) }
+    if (url === '/api/archive/snapshot' && options?.method === 'PUT') { saved = JSON.parse(String(options.body)); manifest = saved; return json({ saved: true }) }
     throw new Error(`Unerwartete Anfrage: ${url}`)
   }) as typeof fetch
   return { saved: () => saved, restore: () => { globalThis.fetch = realFetch } }
@@ -112,6 +113,58 @@ test('saving a project keeps candidates without files and only links existing ar
     assert.equal(saved.projects[0].candidates[2].status, 'idea')
     assert.equal(saved.projects[0].candidates[2].code, 'SCH-00004')
   } finally { mock.restore() }
+})
+
+test('project questions create one research task and keep it in sync', async () => {
+  const mock = mockFetch(snapshot([]))
+  try {
+    const created = await remoteCreateProject('Herkunft der Familie Müller', 'Woher stammt Anna?')
+    let saved = mock.saved()
+    assert.equal(saved.researchTasks.length, 1)
+    const taskId = saved.researchTasks[0].id
+    assert.equal(saved.researchTasks[0].projectId, created.id)
+    assert.equal(saved.researchTasks[0].title, 'Herkunft der Familie Müller')
+    assert.equal(saved.researchTasks[0].question, 'Woher stammt Anna?')
+
+    await remoteSaveProject({ ...created, name: 'Familie Müller', question: 'Woher stammt Anna Müller genau?' })
+    saved = mock.saved()
+    assert.equal(saved.researchTasks.length, 1)
+    assert.equal(saved.researchTasks[0].id, taskId)
+    assert.equal(saved.researchTasks[0].title, 'Familie Müller')
+    assert.equal(saved.researchTasks[0].question, 'Woher stammt Anna Müller genau?')
+
+    await remoteDeleteProject(created.id)
+    saved = mock.saved()
+    assert.equal(saved.researchTasks[0].projectId, '')
+  } finally { mock.restore() }
+})
+
+test('deleting a linked research task clears the project question instead of recreating it', async () => {
+  const mock = mockFetch(snapshot([]))
+  try {
+    const created = await remoteCreateProject('Projekt', 'Frage aus dem Projekt')
+    const taskId = mock.saved().researchTasks[0].id
+    await remoteDeleteResearchTask(taskId)
+    const saved = mock.saved()
+    assert.equal(saved.researchTasks.length, 0)
+    assert.equal(saved.projects[0].question, '')
+    assert.equal(saved.projects[0].id, created.id)
+  } finally { mock.restore() }
+})
+
+test('projects without a question do not create empty research tasks', async () => {
+  const mock = mockFetch(snapshot([]))
+  try {
+    await remoteCreateProject('Nur ein Arbeitstitel')
+    assert.equal(mock.saved().researchTasks.length, 0)
+  } finally { mock.restore() }
+})
+
+test('the catalog lists only project candidates that are not yet linked to a file', () => {
+  const open = openCandidates([project])
+  assert.equal(open.length, 1)
+  assert.equal(open[0].project.id, project.id)
+  assert.equal(open[0].candidate.id, 'candidate-1')
 })
 
 test('backup roundtrip retains projects with their candidate questions and links', async () => {

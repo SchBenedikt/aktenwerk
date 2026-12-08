@@ -421,13 +421,25 @@ export async function remoteSaveResearchTask(value: ResearchTask): Promise<void>
   if (!manifest.researchTasks.some(task => task.id === value.id)) throw new Error('Forschungsfrage im Archiv nicht gefunden.')
   const personIds = new Set(manifest.people.map(person => person.id))
   const documentIds = new Set(manifest.documents.map(doc => doc.id))
-  const task = normalizeResearchTask({ ...value, title: value.title.trim(), personIds: value.personIds.filter(id => personIds.has(id)), documentIds: value.documentIds.filter(id => documentIds.has(id)), updatedAt: new Date().toISOString() })
+  const now = new Date().toISOString()
+  const task = normalizeResearchTask({ ...value, title: value.title.trim(), personIds: value.personIds.filter(id => personIds.has(id)), documentIds: value.documentIds.filter(id => documentIds.has(id)), updatedAt: now })
   manifest.researchTasks = manifest.researchTasks.map(item => item.id === task.id ? task : item)
+  if (task.projectId) {
+    manifest.projects = manifest.projects.map(project => project.id === task.projectId
+      ? { ...project, name: task.title, question: task.question, updatedAt: project.name === task.title && project.question === task.question ? project.updatedAt : now }
+      : project)
+  }
   await putSnapshot(manifest, etag)
 }
 export async function remoteDeleteResearchTask(id: string): Promise<void> {
   const { manifest, etag } = await snapshot()
-  manifest.researchTasks = manifest.researchTasks.filter(task => task.id !== id)
+  const task = manifest.researchTasks.find(item => item.id === id)
+  manifest.researchTasks = manifest.researchTasks.filter(item => item.id !== id)
+  if (task?.projectId) {
+    manifest.projects = manifest.projects.map(project => project.id === task.projectId
+      ? { ...project, question: '', updatedAt: new Date().toISOString() }
+      : project)
+  }
   await putSnapshot(manifest, etag)
 }
 export async function remoteListProjects(): Promise<Project[]> {
@@ -475,6 +487,23 @@ function assignUniqueProjectSignatures(manifest: Manifest): void {
   manifest.idFormat = { ...format, nextNumber: Math.max(next, ...Array.from(used).map(number => number + 1)) }
   manifest.sequence = Math.max(manifest.sequence || 0, ...Array.from(used))
 }
+function syncProjectTask(manifest: Manifest, project: Project, now: string): void {
+  const question = project.question.trim()
+  const task = manifest.researchTasks.find(item => item.projectId === project.id)
+  if (!task) {
+    if (!question) return
+    manifest.researchTasks.push({
+      id: newId(), projectId: project.id, title: project.name, question, status: 'open', priority: 'normal',
+      personIds: [], documentIds: [], nextStep: '', finding: '', sourceAssessments: [], hypothesis: '', method: '',
+      conflicts: '', confidence: 'open', journal: [], createdAt: now, updatedAt: now,
+    })
+    return
+  }
+  if (task.title === project.name && task.question === question) return
+  task.title = project.name
+  task.question = question
+  task.updatedAt = now
+}
 export async function remoteCreateProject(name: string, question = ''): Promise<Project> {
   if (!name.trim()) throw new Error('Bitte einen Projektnamen eingeben.')
   const { manifest, etag } = await snapshot()
@@ -485,6 +514,7 @@ export async function remoteCreateProject(name: string, question = ''): Promise<
   manifest.projects.push(project)
   manifest.idFormat = { ...format, nextNumber: number + 1 }
   manifest.sequence = Math.max(manifest.sequence || 0, number)
+  syncProjectTask(manifest, project, now)
   await putSnapshot(manifest, etag)
   return project
 }
@@ -507,15 +537,20 @@ export async function remoteSaveProject(value: Project): Promise<Project> {
     next = Math.max(next, assigned + 1)
     return normalizeCandidate({ ...candidate, number: assigned, code: formatCode(assigned, format), documentId, status: documentId ? (candidate.status === 'excluded' ? 'excluded' : 'linked') : candidate.status === 'linked' ? 'found' : candidate.status })
   })
-  const project = normalizeProject({ ...value, number: projectNumber || next++, name: value.name.trim(), candidates, updatedAt: new Date().toISOString() })
+  const now = new Date().toISOString()
+  const project = normalizeProject({ ...value, number: projectNumber || next++, name: value.name.trim(), candidates, updatedAt: now })
   manifest.projects = manifest.projects.map(item => item.id === project.id ? project : item)
   assignUniqueProjectSignatures(manifest)
+  const saved = manifest.projects.find(item => item.id === project.id) || project
+  syncProjectTask(manifest, saved, now)
   await putSnapshot(manifest, etag)
-  return manifest.projects.find(item => item.id === project.id) || project
+  return saved
 }
 export async function remoteDeleteProject(id: string): Promise<void> {
   const { manifest, etag } = await snapshot()
   manifest.projects = manifest.projects.filter(project => project.id !== id)
+  manifest.documents = manifest.documents.map(doc => doc.projectId === id ? { ...doc, projectId: '' } : doc)
+  manifest.researchTasks = manifest.researchTasks.map(task => task.projectId === id ? { ...task, projectId: '', updatedAt: new Date().toISOString() } : task)
   await putSnapshot(manifest, etag)
 }
 export type ArchiveStatus = {

@@ -10,10 +10,13 @@ import { downloadProjectDocx, downloadProjectLatex, downloadProjectMarkdown } fr
 
 type Props = {
   projects: Project[]; docs: ArchiveDocument[]; idFormat: IdFormat
+  initialProjectId?: string | null; initialCandidateId?: string | null
   createProject: (name: string, question: string) => Promise<Project>
   saveProject: (project: Project) => Promise<Project>
   deleteProject: (id: string) => Promise<void>
+  assignDocument: (documentId: string, projectId: string) => void
   openDocument: (doc: ArchiveDocument) => void
+  openResearch: (projectId: string) => void
   announce: (message: string) => void
   onDirtyChange: (dirty: boolean) => void
 }
@@ -23,8 +26,8 @@ type CandidateForm = { title: string; kind: string; repository: string; referenc
 const emptyCandidate: CandidateForm = { title: '', kind: CANDIDATE_KINDS[0], repository: '', reference: '' }
 const statuses = Object.keys(CANDIDATE_STATUS) as CandidateStatus[]
 
-export default function ProjectsPage({ projects, docs, idFormat, createProject, saveProject, deleteProject, openDocument, announce, onDirtyChange }: Props) {
-  const [selectedId, setSelectedId] = useState<string | null>(projects[0]?.id || null)
+export default function ProjectsPage({ projects, docs, idFormat, initialProjectId, initialCandidateId, createProject, saveProject, deleteProject, assignDocument, openDocument, openResearch, announce, onDirtyChange }: Props) {
+  const [selectedId, setSelectedId] = useState<string | null>(initialProjectId || projects[0]?.id || null)
   const [draft, setDraft] = useState<Project | null>(null)
   const [baseline, setBaseline] = useState<Project | null>(null)
   const [query, setQuery] = useState('')
@@ -46,6 +49,12 @@ export default function ProjectsPage({ projects, docs, idFormat, createProject, 
     setDraft(next); setBaseline(next)
   }, [selectedId, projects])
   useEffect(() => { onDirtyChange(changed || saving); return () => onDirtyChange(false) }, [changed, saving, onDirtyChange])
+  useEffect(() => { if (initialProjectId) { setSelectedId(initialProjectId); setCandidate(emptyCandidate) } }, [initialProjectId])
+  useEffect(() => {
+    if (!initialCandidateId || !draft || draft.id !== selectedId) return
+    const timer = window.setTimeout(() => document.getElementById(`candidate-${initialCandidateId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 120)
+    return () => window.clearTimeout(timer)
+  }, [initialCandidateId, draft?.id, selectedId])
   useEffect(() => {
     if (!selectedId) { setShares([]); return }
     let active = true
@@ -54,6 +63,7 @@ export default function ProjectsPage({ projects, docs, idFormat, createProject, 
   }, [selectedId])
 
   const candidateKinds = useMemo(() => Array.from(new Set([...CANDIDATE_KINDS, ...customKinds, ...(draft?.candidates.map(item => item.kind).filter(Boolean) || [])])), [customKinds, draft?.candidates])
+  const assignedDocs = useMemo(() => draft ? docs.filter(doc => doc.projectId === draft.id) : [], [docs, draft])
   const totalCandidates = projects.reduce((sum, project) => sum + project.candidates.length, 0)
   const totalLinked = projects.reduce((sum, project) => sum + projectStats(project).linked, 0)
   const visible = useMemo(() => projects.filter(project => [project.code, project.name, project.question].join(' ').toLocaleLowerCase('de').includes(query.trim().toLocaleLowerCase('de'))), [projects, query])
@@ -152,6 +162,7 @@ export default function ProjectsPage({ projects, docs, idFormat, createProject, 
     const number = reservedSignature.current++
     patch({ candidates: [...draft.candidates, normalizeCandidate({
       id: newId(), number, code: formatCode(number, idFormat), title: candidate.title.trim(), kind: candidate.kind, repository: candidate.repository, reference: candidate.reference,
+      collection: '', folio: '', creator: '', dateLabel: '', place: '', language: '', medium: '', extent: '', condition: '', rights: '', reliability: '', citation: '', accessedAt: '',
       url: '', note: '', status: 'idea', documentId: '', createdAt: now, updatedAt: now,
     })] })
     setCandidate({ ...emptyCandidate, kind: candidate.kind })
@@ -163,6 +174,7 @@ export default function ProjectsPage({ projects, docs, idFormat, createProject, 
   function link(id: string, documentId: string) {
     if (!draft) return
     patch({ candidates: draft.candidates.map(item => item.id === id ? linkCandidate(item, documentId) : item) })
+    if (documentId) assignDocument(documentId, draft.id)
   }
 
   return <div className="content projects-page">
@@ -191,7 +203,7 @@ export default function ProjectsPage({ projects, docs, idFormat, createProject, 
         <fieldset className="research-fieldset" disabled={saving}>
           <div className="section-intro"><h3>Fragestellung</h3><p>Halte die Frage fest, auf die der gesammelte Bestand später antworten soll. Quellenkandidaten dürfen hier zunächst reine Ideen sein.</p></div>
           <div className="field"><label htmlFor="project-name">Projektname</label><input id="project-name" value={draft.name} onChange={event => patch({ name: event.target.value })} /></div>
-          <div className="field"><label htmlFor="project-question">Fragestellung</label><textarea id="project-question" rows={4} value={draft.question} onChange={event => patch({ question: event.target.value })} placeholder="Welche konkrete Frage soll dieses Projekt beantworten?" /></div>
+          <div className="field"><label htmlFor="project-question">Fragestellung</label><textarea id="project-question" rows={4} value={draft.question} onChange={event => patch({ question: event.target.value })} placeholder="Welche konkrete Frage soll dieses Projekt beantworten?" /><button className="text-link" type="button" onClick={() => openResearch(draft.id)}>In der Forschung öffnen <ArrowRight size={14} /></button><small>Beim Speichern wird die Frage in der zugehörigen Forschungsakte aktualisiert.</small></div>
           <div className="project-notes">
             <div className="section-intro"><h3>Notizzettel</h3><p>Mehrere Notizen pro Projekt. Nur Zettel mit „In Freigaben zeigen“ erscheinen in geteilten Links.</p></div>
             {draft.notes.map((note, index) => <article className="project-note" key={note.id}>
@@ -206,7 +218,7 @@ export default function ProjectsPage({ projects, docs, idFormat, createProject, 
             <div className="section-intro"><h3>Mögliche Quellen</h3><p>Diese Einträge sind Vormerkungen. Sie müssen noch nicht erfasst oder hochgeladen sein und lassen sich jederzeit mit einem vorhandenen Archivdokument verknüpfen.</p></div>
             {draft.candidates.map(item => {
               const doc = docs.find(candidateDoc => candidateDoc.id === item.documentId)
-              return <article className="project-candidate" key={item.id}>
+              return <article className="project-candidate" id={`candidate-${item.id}`} key={item.id}>
                 <div className="project-candidate-head">
                   <span className="overline">{item.code || 'Signatur folgt'} · {CANDIDATE_STATUS[item.status]}{doc ? ' · MIT QUELLE VERKNÜPFT' : ' · NOCH NICHT ERFASST'}</span>
                   <button className="icon-btn danger-quiet" aria-label="Quellenkandidat entfernen" onClick={() => removeCandidate(item.id)}><Trash2 size={15} /></button>
@@ -222,11 +234,26 @@ export default function ProjectsPage({ projects, docs, idFormat, createProject, 
                 </div>
                 <div className="field"><label htmlFor={`candidate-url-${item.id}`}>Online-Fundstelle</label><input id={`candidate-url-${item.id}`} value={item.url} onChange={event => patchCandidate(item.id, { url: event.target.value })} placeholder="https://…" /></div>
                 <div className="field"><label htmlFor={`candidate-note-${item.id}`}>Notiz</label><textarea id={`candidate-note-${item.id}`} rows={2} value={item.note} onChange={event => patchCandidate(item.id, { note: event.target.value })} placeholder="Warum könnte diese Quelle die Frage beantworten?" /></div>
+                <details className="candidate-details"><summary>Weitere Quellenangaben <span>optional</span></summary>
+                  <div className="field-row"><div className="field"><label htmlFor={`candidate-creator-${item.id}`}>Urheber / Aussteller</label><input id={`candidate-creator-${item.id}`} value={item.creator} onChange={event => patchCandidate(item.id, { creator: event.target.value })} placeholder="Person oder Institution" /></div><div className="field"><label htmlFor={`candidate-collection-${item.id}`}>Bestand / Serie</label><input id={`candidate-collection-${item.id}`} value={item.collection} onChange={event => patchCandidate(item.id, { collection: event.target.value })} placeholder="z. B. Taufregister" /></div></div>
+                  <div className="field-row"><div className="field"><label htmlFor={`candidate-folio-${item.id}`}>Blatt / Seite / Eintrag</label><input id={`candidate-folio-${item.id}`} value={item.folio} onChange={event => patchCandidate(item.id, { folio: event.target.value })} placeholder="Bl. 12r, Eintrag 47" /></div><div className="field"><label htmlFor={`candidate-date-${item.id}`}>Zeitraum / Datierung</label><input id={`candidate-date-${item.id}`} value={item.dateLabel} onChange={event => patchCandidate(item.id, { dateLabel: event.target.value })} placeholder="1881 oder 1880–1885" /></div></div>
+                  <div className="field-row"><div className="field"><label htmlFor={`candidate-place-${item.id}`}>Ort</label><input id={`candidate-place-${item.id}`} value={item.place} onChange={event => patchCandidate(item.id, { place: event.target.value })} placeholder="Musterstadt" /></div><div className="field"><label htmlFor={`candidate-language-${item.id}`}>Sprache</label><input id={`candidate-language-${item.id}`} value={item.language} onChange={event => patchCandidate(item.id, { language: event.target.value })} placeholder="Deutsch, Latein" /></div></div>
+                  <div className="field-row"><div className="field"><label htmlFor={`candidate-medium-${item.id}`}>Überlieferung</label><select id={`candidate-medium-${item.id}`} value={item.medium} onChange={event => patchCandidate(item.id, { medium: event.target.value })}><option value="">Ungeklärt</option><option>Original</option><option>Abschrift</option><option>Kopie</option><option>Digitalisat</option><option>Edition</option></select></div><div className="field"><label htmlFor={`candidate-extent-${item.id}`}>Umfang</label><input id={`candidate-extent-${item.id}`} value={item.extent} onChange={event => patchCandidate(item.id, { extent: event.target.value })} placeholder="1 Band, 240 Seiten" /></div></div>
+                  <div className="field-row"><div className="field"><label htmlFor={`candidate-condition-${item.id}`}>Erhaltung</label><input id={`candidate-condition-${item.id}`} value={item.condition} onChange={event => patchCandidate(item.id, { condition: event.target.value })} placeholder="vollständig, beschädigt" /></div><div className="field"><label htmlFor={`candidate-rights-${item.id}`}>Rechte / Nutzung</label><input id={`candidate-rights-${item.id}`} value={item.rights} onChange={event => patchCandidate(item.id, { rights: event.target.value })} placeholder="einsehbar, Reproduktion erlaubt" /></div></div>
+                  <div className="field"><label htmlFor={`candidate-reliability-${item.id}`}>Aussagekraft / Zuverlässigkeit</label><textarea id={`candidate-reliability-${item.id}`} rows={2} value={item.reliability} onChange={event => patchCandidate(item.id, { reliability: event.target.value })} placeholder="Nähe zum Ereignis, Interesse des Verfassers, bekannte Lücken" /></div>
+                  <div className="field"><label htmlFor={`candidate-citation-${item.id}`}>Eigenes Quellenzitat</label><textarea id={`candidate-citation-${item.id}`} rows={2} value={item.citation} onChange={event => patchCandidate(item.id, { citation: event.target.value })} placeholder="Vollständige Zitierweise für die Seminararbeit" /></div>
+                  <div className="field"><label htmlFor={`candidate-accessed-${item.id}`}>Abrufdatum <span>bei Online-Quellen</span></label><input id={`candidate-accessed-${item.id}`} type="date" value={item.accessedAt} onChange={event => patchCandidate(item.id, { accessedAt: event.target.value })} /></div>
+                </details>
                 {doc ? <div className="project-linked"><Link2 size={15} /><span>{doc.code} · {doc.title}</span><button className="text-link" onClick={() => openDocument(doc)}>Quelle öffnen</button><button className="text-link" onClick={() => link(item.id, '')}><Unlink size={13} /> Verknüpfung lösen</button></div>
                   : <div className="research-add-link"><select aria-label={`Quelle mit ${item.title} verknüpfen`} value="" onChange={event => link(item.id, event.target.value)}><option value="">{docs.length ? 'Mit vorhandener Quelle verknüpfen …' : 'Noch keine Quelle im Archiv erfasst'}</option>{docs.map(candidateDoc => <option key={candidateDoc.id} value={candidateDoc.id}>{candidateDoc.code} · {candidateDoc.title}</option>)}</select></div>}
               </article>
             })}
             {!draft.candidates.length && <div className="work-empty"><FolderKanban size={24} /><strong>Noch keine Quellen vorgemerkt</strong><p>Notiere zuerst, welche Quellen du prüfen willst – auch wenn noch keine Datei vorliegt.</p></div>}
+
+            <div className="project-assigned"><div className="section-intro"><h3>Zugeordnete Archivquellen</h3><p>Erfasste Quellen mit Dateien, die diesem Projekt zugeordnet sind. Sie erscheinen ebenfalls im Quellenkatalog.</p></div>
+              {assignedDocs.map(doc => <div className="project-linked" key={doc.id}><Link2 size={15} /><span>{doc.code} · {doc.title}</span><button className="text-link" onClick={() => openDocument(doc)}>Quelle öffnen</button><button className="text-link" onClick={() => assignDocument(doc.id, '')}><Unlink size={13} /> Zuordnung lösen</button></div>)}
+              {!assignedDocs.length && <p className="soft-copy">Noch keine erfasste Quelle mit Dateien zugeordnet. Verknüpfe einen Kandidaten mit einer vorhandenen Quelle oder ordne sie in der Detailansicht zu.</p>}
+            </div>
 
             <div className="project-candidate-add">
               <h3>Quellenkandidat vormerken</h3>

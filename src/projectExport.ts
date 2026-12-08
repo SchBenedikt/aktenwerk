@@ -2,6 +2,15 @@ import JSZip from 'jszip'
 import type { ArchiveDocument } from './storage'
 import type { Project, SourceCandidate } from './projects'
 import { candidateLabel } from './projects'
+
+function candidateDetails(candidate: SourceCandidate): Array<[string, string]> {
+  return [
+    ['Urheber / Aussteller', candidate.creator], ['Bestand / Serie', candidate.collection], ['Blatt / Seite / Eintrag', candidate.folio],
+    ['Zeitraum', candidate.dateLabel], ['Ort', candidate.place], ['Sprache', candidate.language], ['Überlieferung', candidate.medium],
+    ['Umfang', candidate.extent], ['Erhaltung', candidate.condition], ['Rechte / Nutzung', candidate.rights],
+    ['Aussagekraft', candidate.reliability], ['Quellenzitat', candidate.citation], ['Abrufdatum', candidate.accessedAt],
+  ].filter((entry): entry is [string, string] => Boolean(entry[1]?.trim()))
+}
 import { sourceCitation } from './sources'
 import { downloadFile } from './backup'
 
@@ -39,6 +48,7 @@ export function projectMarkdown(project: Project, docs: ArchiveDocument[]): stri
     if (candidate.repository) lines.push(`- Archiv / Aufbewahrung: ${candidate.repository}`)
     if (candidate.reference) lines.push(`- Signatur / Bestand: ${candidate.reference}`)
     if (candidate.url) lines.push(`- Online-Fundstelle: ${candidate.url}`)
+    for (const [name, value] of candidateDetails(candidate)) lines.push(`- ${name}: ${value}`)
     if (doc) lines.push(`- Verknüpfte Quelle: ${doc.code} · ${doc.title} (${sourceCitation(doc)})`)
     if (candidate.note) lines.push(`- Notiz: ${candidate.note}`)
     lines.push('')
@@ -92,6 +102,7 @@ export function projectLatex(project: Project, docs: ArchiveDocument[]): string 
     if (candidate.repository) out.push('\\item Archiv / Aufbewahrung: ' + tex(candidate.repository))
     if (candidate.reference) out.push('\\item Signatur / Bestand: ' + tex(candidate.reference))
     if (candidate.url) out.push('\\item Online-Fundstelle: \\url{' + candidate.url.replace(/[{}%#\\]/g, '') + '}')
+    for (const [name, value] of candidateDetails(candidate)) out.push('\\item ' + tex(name) + ': ' + tex(value))
     if (doc) out.push('\\item Verknüpfte Quelle: ' + tex(`${doc.code} · ${doc.title}`) + ' — ' + tex(sourceCitation(doc)))
     if (candidate.note) out.push('\\item Notiz: ' + tex(candidate.note))
     out.push('\\end{itemize}')
@@ -147,6 +158,7 @@ export async function buildProjectDocx(project: Project, docs: ArchiveDocument[]
     if (candidate.repository) body.push(bullet('Archiv / Aufbewahrung', candidate.repository))
     if (candidate.reference) body.push(bullet('Signatur / Bestand', candidate.reference))
     if (candidate.url) body.push(bullet('Online-Fundstelle', candidate.url))
+    for (const [name, value] of candidateDetails(candidate)) body.push(bullet(name, value))
     if (doc) body.push(bullet('Verknüpfte Quelle', `${doc.code} · ${doc.title} — ${sourceCitation(doc)}`))
     if (candidate.note) body.push(bullet('Notiz', candidate.note))
   }

@@ -2,7 +2,7 @@ import type { ArchiveDocument, SourceDescription } from './storage'
 import type { ResearchTask } from './research'
 
 export function sourceDescription(doc: ArchiveDocument): SourceDescription {
-  return { repository: '', collection: '', creator: '', folio: '', sourceUrl: '', accessedAt: '', citation: '', critique: '', transcriptionPolicy: '', ...doc.description }
+  return { repository: '', collection: '', creator: '', folio: '', language: '', medium: '', extent: '', condition: '', rights: '', reliability: '', sourceUrl: '', accessedAt: '', citation: '', critique: '', transcriptionPolicy: '', ...doc.description }
 }
 
 export function sourceCitation(doc: ArchiveDocument): string {

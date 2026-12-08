@@ -11,6 +11,8 @@ export type SourceAssessment = {
 
 export type ResearchTask = {
   id: string
+  /** Projekt, aus dem die Forschungsfrage stammt. Wird beim Projekt speichern aktualisiert. */
+  projectId?: string
   title: string
   question: string
   status: ResearchStatus
@@ -32,6 +34,7 @@ export type ResearchTask = {
 export function normalizeResearchTask(task: ResearchTask): ResearchTask {
   return {
     ...task,
+    projectId: task.projectId || '',
     question: task.question || '',
     status: task.status || 'open',
     priority: task.priority || 'normal',

@@ -29,6 +29,10 @@ test('legacy project and candidate codes move to the shared signature format on 
     assert.equal(manifest.projects[0].candidates[0].code, 'SCH-00003')
     assert.equal(manifest.idFormat.nextNumber, 4)
     assert.equal(manifest.sequence, 3)
+    assert.equal(manifest.researchTasks.length, 1)
+    assert.equal(manifest.researchTasks[0].projectId, 'project-1')
+    assert.equal(manifest.researchTasks[0].question, 'Woher?')
+    assert.equal(manifest.researchTasks[0].title, 'Altprojekt')
 
     await closeDatabase()
     await database()

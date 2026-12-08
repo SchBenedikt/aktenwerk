@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { chmod, copyFile, mkdir, readFile as readFileFromDisk, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -132,6 +132,7 @@ async function openDatabase(): Promise<DatabaseSync> {
   const archiveRow = store.prepare('SELECT 1 AS found FROM archive WHERE id = 1').get()
   if (!archiveRow) store.prepare('INSERT INTO archive (id, data, updated_at) VALUES (1, ?, ?)').run(Buffer.from(JSON.stringify(initialManifest())), new Date().toISOString())
   migrateProjectSignatures(store)
+  syncProjectResearch(store)
   await chmod(file, 0o600).catch(() => {})
   return store
 }
@@ -159,49 +160,86 @@ function formatSignature(number: number, format: { prefix: string; separator: st
 }
 
 /**
- * Schema 3 hat die Signaturformate vereinheitlicht: Dokumente, Projekte und
- * Quellenkandidaten teilen sich einen laufenden Zähler im Signaturformat.
- * Alte Projektkennungen (PJ-…) und Kandidatenkürzel (Q1) werden einmalig
- * automatisch auf gültige, freie Signaturen umgestellt.
+ * Dokumente, Projekte und Quellenkandidaten teilen sich einen laufenden
+ * Signaturzähler. Diese Prüfung repariert fehlende, falsch formatierte und
+ * doppelte Signaturen, bevor ein Archivstand geschrieben wird. Sie ist
+ * idempotent und lässt gültige, eindeutige Signaturen unangetastet.
  */
+function enforceUniqueSignatures(manifest: ArchiveManifest): boolean {
+  const format = manifest.idFormat
+  if (!format) return false
+  const numbers: number[] = []
+  const collect = (entity: Record<string, unknown>) => { const number = signatureNumber(entity.code); if (number) numbers.push(number) }
+  for (const doc of manifest.documents) collect(doc)
+  for (const project of manifest.projects) {
+    collect(project)
+    for (const candidate of (project.candidates as Array<Record<string, unknown>>) || []) collect(candidate)
+  }
+  const used = new Set<number>()
+  let next = Math.max(Number(format.nextNumber) || 1, (Number(manifest.sequence) || 0) + 1, ...numbers.map(number => number + 1), 1)
+  let changed = false
+  const claim = (entity: Record<string, unknown>) => {
+    const number = signatureNumber(entity.code)
+    if (number > 0 && !used.has(number) && entity.code === formatSignature(number, format)) {
+      entity.number = number
+      used.add(number)
+      next = Math.max(next, number + 1)
+      return
+    }
+    while (used.has(next)) next++
+    entity.number = next
+    entity.code = formatSignature(next, format)
+    used.add(next)
+    next++
+    changed = true
+  }
+  for (const doc of manifest.documents) claim(doc)
+  for (const project of manifest.projects) {
+    claim(project)
+    for (const candidate of (project.candidates as Array<Record<string, unknown>>) || []) claim(candidate)
+  }
+  if (!changed) return false
+  manifest.idFormat = { ...format, nextNumber: Math.max(next, ...Array.from(used).map(number => number + 1)) }
+  manifest.sequence = Math.max(Number(manifest.sequence) || 0, ...Array.from(used))
+  return true
+}
+
+/** Stellt alte Projektkennungen (PJ-…) und Kandidatenkürzel (Q1) beim Start um. */
 function migrateProjectSignatures(store: DatabaseSync): void {
   const row = store.prepare('SELECT data FROM archive WHERE id = 1').get() as DbRow | undefined
   if (!row) return
   const manifest = JSON.parse(Buffer.from(row.data).toString('utf8')) as ArchiveManifest
-  const format = manifest.idFormat
-  if (!format) return
-  const projects = manifest.projects || []
-  if (!projects.length) return
-  const numbers: number[] = []
-  for (const doc of manifest.documents) numbers.push(signatureNumber(doc.code))
-  for (const project of projects) {
-    numbers.push(signatureNumber(project.code))
-    for (const candidate of (project.candidates || []) as Array<Record<string, unknown>>) numbers.push(signatureNumber(candidate.code))
-  }
-  let next = Math.max(Number(format.nextNumber) || 1, (Number(manifest.sequence) || 0) + 1, ...numbers.map(number => number + 1), 1)
+  if (!enforceUniqueSignatures(manifest)) return
+  store.prepare('UPDATE archive SET data = ?, updated_at = ? WHERE id = 1').run(Buffer.from(JSON.stringify(manifest)), new Date().toISOString())
+}
+
+/** Bestehende Projektfragen erscheinen nach dem Update sofort in der Forschung. */
+function syncProjectResearch(store: DatabaseSync): void {
+  const row = store.prepare('SELECT data FROM archive WHERE id = 1').get() as DbRow | undefined
+  if (!row) return
+  const manifest = JSON.parse(Buffer.from(row.data).toString('utf8')) as ArchiveManifest
+  const now = new Date().toISOString()
   let changed = false
-  for (const project of projects) {
-    const number = signatureNumber(project.code)
-    if (!number || project.code !== formatSignature(number, format)) {
-      project.number = next
-      project.code = formatSignature(next, format)
-      next++
+  for (const project of manifest.projects) {
+    const question = String(project.question || '').trim()
+    if (!question) continue
+    const title = String(project.name || 'Projekt')
+    const task = manifest.researchTasks.find(item => item.projectId === project.id)
+    if (!task) {
+      manifest.researchTasks.push({
+        id: randomUUID(), projectId: project.id, title, question, status: 'open', priority: 'normal',
+        personIds: [], documentIds: [], nextStep: '', finding: '', sourceAssessments: [], hypothesis: '', method: '',
+        conflicts: '', confidence: 'open', journal: [], createdAt: now, updatedAt: now,
+      })
       changed = true
-    } else project.number = number
-    for (const candidate of (project.candidates || []) as Array<Record<string, unknown>>) {
-      const candidateNumber = signatureNumber(candidate.code)
-      if (!candidateNumber || candidate.code !== formatSignature(candidateNumber, format)) {
-        candidate.number = next
-        candidate.code = formatSignature(next, format)
-        next++
-        changed = true
-      } else candidate.number = candidateNumber
+    } else if (task.title !== title || task.question !== question) {
+      task.title = title
+      task.question = question
+      task.updatedAt = now
+      changed = true
     }
   }
-  if (!changed) return
-  format.nextNumber = next
-  manifest.sequence = next - 1
-  store.prepare('UPDATE archive SET data = ?, updated_at = ? WHERE id = 1').run(Buffer.from(JSON.stringify(manifest)), new Date().toISOString())
+  if (changed) store.prepare('UPDATE archive SET data = ?, updated_at = ? WHERE id = 1').run(Buffer.from(JSON.stringify(manifest)), now)
 }
 
 export async function schemaVersion(): Promise<number> {
@@ -235,6 +273,7 @@ async function saveManifest(manifest: ArchiveManifest, expected?: string): Promi
 }
 
 export async function putSnapshot(manifest: ArchiveManifest, expected?: string): Promise<void> {
+  enforceUniqueSignatures(manifest)
   return serialWrite(async () => {
     const store = await database()
     store.exec('BEGIN IMMEDIATE;')

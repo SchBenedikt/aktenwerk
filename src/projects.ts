@@ -18,7 +18,20 @@ export type SourceCandidate = {
   title: string
   kind: string
   repository: string
+  collection: string
   reference: string
+  folio: string
+  creator: string
+  dateLabel: string
+  place: string
+  language: string
+  medium: string
+  extent: string
+  condition: string
+  rights: string
+  reliability: string
+  citation: string
+  accessedAt: string
   url: string
   note: string
   status: CandidateStatus
@@ -61,7 +74,20 @@ export function normalizeCandidate(candidate: SourceCandidate, fallbackDate = st
     title: candidate.title || '',
     kind: candidate.kind || 'Sonstiges',
     repository: candidate.repository || '',
+    collection: candidate.collection || '',
     reference: candidate.reference || '',
+    folio: candidate.folio || '',
+    creator: candidate.creator || '',
+    dateLabel: candidate.dateLabel || '',
+    place: candidate.place || '',
+    language: candidate.language || '',
+    medium: candidate.medium || '',
+    extent: candidate.extent || '',
+    condition: candidate.condition || '',
+    rights: candidate.rights || '',
+    reliability: candidate.reliability || '',
+    citation: candidate.citation || '',
+    accessedAt: candidate.accessedAt || '',
     url: candidate.url || '',
     note: candidate.note || '',
     status: candidate.status || (documentId ? 'linked' : 'idea'),
@@ -111,6 +137,11 @@ export function linkCandidate(candidate: SourceCandidate, documentId: string): S
 
 export function candidateLabel(candidate: SourceCandidate): string {
   return candidate.code || 'ohne Signatur'
+}
+
+/** Vorgemerkte Quellen, die noch kein Archivdokument belegen. */
+export function openCandidates(projects: Project[]): Array<{ project: Project; candidate: SourceCandidate }> {
+  return projects.flatMap(project => project.candidates.filter(candidate => !candidate.documentId).map(candidate => ({ project, candidate })))
 }
 
 export function projectStats(project: Project): { candidates: number; linked: number; open: number; excluded: number } {

@@ -7,11 +7,14 @@ export type Stage = 'captured' | 'described' | 'transcribed' | 'verified'
 export type Asset = { id: string; name: string; type: string; size: number; blob: Blob; transcript: string; ocrText: string; notes: string; reviewedAt?: string; remote?: boolean; remoteUrl?: string; missing?: boolean; forceUpload?: boolean }
 export type SourceDescription = {
   repository: string; collection: string; creator: string; folio: string
+  language: string; medium: string; extent: string; condition: string; rights: string; reliability: string
   sourceUrl: string; accessedAt: string; citation: string; critique: string; transcriptionPolicy: string
 }
 export type PdfCopy = { name: string; size: number; createdAt: string; blob?: Blob; remoteUrl?: string }
 export type ArchiveDocument = {
   id: string; number: number; code: string; title: string; kind: string
+  /** Archivdokument, das einem Projekt zugeordnet wurde. */
+  projectId?: string
   dateLabel: string; year: string; dateStatus: 'known' | 'approx' | 'unknown'; place: string; people: string[]; personIds: string[]; tags: string[]
   source: string; reference: string; summary: string; notes: string
   description?: SourceDescription
