@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { closeDatabase, initialManifest, putSnapshot, schemaVersion, type ArchiveManifest } from '../server/db'
-import { createShare, listShares, readSharedProject, resetShareThrottle, revokeShare } from '../server/shares'
+import { createShare, listShares, readSharedProject, revokeShare } from '../server/shares'
 
 const now = '2026-12-08T10:00:00.000Z'
 const dataDirectory = await mkdtemp(path.join(tmpdir(), 'aktenwerk-share-'))
@@ -68,12 +68,9 @@ test('share links apply password, settings, expiry and revocation to project dat
     await assert.rejects(readSharedProject(share.id, 'geheim'), /nicht mehr gültig/)
     assert.equal((await listShares('project-1')).find(item => item.id === share.id)?.revokedAt !== null, true)
 
-    resetShareThrottle()
-    const limited = await createShare({ projectId: 'project-1', password: 'geheim' })
-    for (let attempt = 0; attempt < 6; attempt++) await assert.rejects(readSharedProject(limited.id, 'falsch'), /passwort/i)
-    await assert.rejects(readSharedProject(limited.id, 'geheim'), /zu viele/i)
-    resetShareThrottle()
-    assert.equal((await readSharedProject(limited.id, 'geheim')).project.code, 'SCH-00001')
+    const repeated = await createShare({ projectId: 'project-1', password: 'geheim' })
+    for (let attempt = 0; attempt < 8; attempt++) await assert.rejects(readSharedProject(repeated.id, 'falsch'), /passwort/i)
+    assert.equal((await readSharedProject(repeated.id, 'geheim')).project.code, 'SCH-00001')
   } finally {
     await closeDatabase()
     await rm(dataDirectory, { recursive: true, force: true })

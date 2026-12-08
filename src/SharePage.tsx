@@ -36,8 +36,8 @@ export default function SharePage({ token }: { token: string }) {
       setView(shared); setPhase('open'); setError('')
     } catch (failure) {
       const reason = failure as Error & { passwordRequired?: boolean; status?: number }
-      if (reason.passwordRequired || reason.status === 401 || reason.status === 429) {
-        if (reason.status !== 429) storeSharePassword(token, '')
+      if (reason.passwordRequired || reason.status === 401) {
+        storeSharePassword(token, '')
         setPhase('password'); setError(value ? reason.message : '')
       } else { setError(reason.message); setPhase('error') }
     }

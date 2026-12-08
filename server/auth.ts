@@ -10,13 +10,11 @@ const OPEN_ASSETS = new Set(['/icon.svg', '/favicon.ico', '/apple-touch-icon.png
 // Die gebaute App-Hülle ist öffentlich, damit Freigabe-Links ohne Anmeldung
 // laden können. Archivdaten liegen ausschließlich hinter /api/archive/ und
 // bleiben weiterhin durch die Sitzung geschützt.
-const OPEN_STATIC = [
-  /^\/assets\/[A-Za-z0-9._-]+\.(?:js|css|woff2|png|svg|webp|jpg)$/,
-  /^\/(?:registerSW|sw)\.js$/,
-  /^\/workbox-[A-Za-z0-9]+\.js$/,
-]
+const OPEN_STATIC_EXTENSION = /\.(?:js|mjs|css|map|json|webmanifest|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|otf|txt)$/i
 function openStatic(pathname: string): boolean {
-  return OPEN_ASSETS.has(pathname) || OPEN_STATIC.some(pattern => pattern.test(pathname))
+  if (OPEN_ASSETS.has(pathname)) return true
+  if (pathname.startsWith('/api/')) return false
+  return OPEN_STATIC_EXTENSION.test(pathname)
 }
 
 function accessCode(): string {

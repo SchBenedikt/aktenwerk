@@ -25,6 +25,7 @@ export default defineConfig({
   react(),
   VitePWA({
     registerType: 'autoUpdate',
+    injectRegister: null,
     includeAssets: ['icon.svg', 'apple-touch-icon.png'],
     manifest: {
       name: 'Aktenwerk – Familienarchiv',
@@ -45,7 +46,7 @@ export default defineConfig({
     workbox: {
       globPatterns: ['**/*.{js,css,html,svg,png}'],
       navigateFallback: '/index.html',
-      navigateFallbackDenylist: [/^\/api\//],
+      navigateFallbackDenylist: [/^\/api\//, /^\/share\//],
       cleanupOutdatedCaches: true,
     },
     devOptions: { enabled: false },

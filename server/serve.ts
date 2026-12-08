@@ -46,10 +46,11 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: 
   }
   const name = path.basename(target)
   const hashed = /-[a-z0-9]{8,}\.(?:js|css|woff2|png|svg)$/i.test(name)
+  const shareShell = pathname === '/share' || pathname.startsWith('/share/')
   res.writeHead(200, {
     'Content-Type': CONTENT_TYPES[path.extname(target).toLowerCase()] || 'application/octet-stream',
     'Content-Length': info.size,
-    'Cache-Control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache',
+    'Cache-Control': shareShell ? 'no-store' : hashed ? 'public, max-age=31536000, immutable' : 'no-cache',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
   })

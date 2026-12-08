@@ -95,19 +95,6 @@ export type ShareView = {
 
 const MAX_PASSWORD_BYTES = 200
 const WRONG_PASSWORD_DELAY_MS = 250
-const PASSWORD_FAILURE_WINDOW_MS = 10 * 60 * 1000
-const PASSWORD_FAILURE_LIMIT = 6
-const passwordFailures = new Map<string, number[]>()
-
-function recentPasswordFailures(id: string): number[] {
-  const now = Date.now()
-  const recent = (passwordFailures.get(id) || []).filter(time => now - time < PASSWORD_FAILURE_WINDOW_MS)
-  if (recent.length) passwordFailures.set(id, recent)
-  else passwordFailures.delete(id)
-  return recent
-}
-/** Nur für Tests: bremst sonst gültige Versuche nach einer Serie falscher Passwörter. */
-export function resetShareThrottle(): void { passwordFailures.clear() }
 
 function sendJson(res: ServerResponse, status: number, data: unknown): void {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex', 'Referrer-Policy': 'no-referrer' })
@@ -251,16 +238,11 @@ async function openShare(id: string, password: string): Promise<ShareAccess> {
   if (!row || row.revoked_at) throw Object.assign(new Error('Dieser Freigabe-Link ist nicht mehr gültig.'), { status: 404 })
   if (row.expires_at && Date.parse(row.expires_at) <= Date.now()) throw Object.assign(new Error('Dieser Freigabe-Link ist abgelaufen.'), { status: 410 })
   if (row.password_hash) {
-    if (recentPasswordFailures(id).length >= PASSWORD_FAILURE_LIMIT) {
-      throw Object.assign(new Error('Zu viele falsche Passwortversuche. Bitte in einigen Minuten erneut versuchen.'), { status: 429, passwordRequired: true })
-    }
     const candidate = password.slice(0, MAX_PASSWORD_BYTES)
     if (!passwordMatches(row.password_hash, candidate)) {
-      passwordFailures.set(id, [...recentPasswordFailures(id), Date.now()])
       await new Promise(resolve => setTimeout(resolve, WRONG_PASSWORD_DELAY_MS))
       throw Object.assign(new Error('Das Freigabepasswort ist nicht richtig.'), { status: 401, passwordRequired: true })
     }
-    passwordFailures.delete(id)
   }
   const manifest = (await readSnapshot()).manifest
   const raw = (manifest.projects || []).find(project => project.id === row.project_id) as Record<string, unknown> | undefined

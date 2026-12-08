@@ -132,7 +132,7 @@ test('Symbole bleiben ohne Anmeldung erreichbar', () => {
 })
 
 test('Freigabe-Links laden die App-Hülle ohne Anmeldung', () => {
-  for (const url of ['/share/abc123', '/assets/index-BKgfI4Lp.js', '/assets/index-2jmf6qZ0.css', '/registerSW.js', '/sw.js', '/workbox-9c191d2f.js', '/manifest.webmanifest']) {
+  for (const url of ['/share/abc123', '/assets/index-BKgfI4Lp.js', '/assets/index-2jmf6qZ0.css', '/assets/index-aus-altem-build.css', '/registerSW.js', '/sw.js', '/workbox-9c191d2f.js', '/manifest.webmanifest', '/icon-192.png']) {
     const { res } = response()
     let passed = false
     authMiddleware(request({ accept: '*/*' }, 'GET', url), res, () => { passed = true })
