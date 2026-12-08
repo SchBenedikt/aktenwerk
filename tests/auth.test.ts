@@ -123,10 +123,30 @@ test('Anmeldeseite meldet sich per Formular mit Umleitung an', async () => {
 })
 
 test('Symbole bleiben ohne Anmeldung erreichbar', () => {
-  const { res } = response()
-  let passed = false
-  authMiddleware(request({ accept: 'image/*' }, 'GET', '/icon.svg'), res, () => { passed = true })
-  assert.equal(passed, true)
+  for (const url of ['/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png', '/favicon.ico']) {
+    const { res } = response()
+    let passed = false
+    authMiddleware(request({ accept: 'image/*' }, 'GET', url), res, () => { passed = true })
+    assert.equal(passed, true, url)
+  }
+})
+
+test('Freigabe-Links laden die App-Hülle ohne Anmeldung', () => {
+  for (const url of ['/share/abc123', '/assets/index-BKgfI4Lp.js', '/assets/index-2jmf6qZ0.css', '/registerSW.js', '/sw.js', '/workbox-9c191d2f.js', '/manifest.webmanifest']) {
+    const { res } = response()
+    let passed = false
+    authMiddleware(request({ accept: '*/*' }, 'GET', url), res, () => { passed = true })
+    assert.equal(passed, true, url)
+  }
+})
+
+test('Die App-Hülle öffnet keine Archiv-API und keine Pfad-Ausbrüche', async () => {
+  for (const url of ['/api/archive/snapshot', '/assets/../index.html', '/assets/../../server/auth.ts']) {
+    const { res, result, done } = response()
+    authMiddleware(request({ accept: '*/*' }, 'GET', url), res, () => assert.fail(`weitergereicht: ${url}`))
+    await done
+    assert.equal(result.status, 401, url)
+  }
 })
 
 test('Mit gültigem Cookie läuft die Anwendung normal weiter', () => {

@@ -6,7 +6,18 @@ export const ACCESS_COOKIE = 'aktenwerk-zugang'
 const SESSION_SECONDS = 14 * 24 * 60 * 60
 const MAX_LOGIN_BYTES = 8 * 1024
 const LOGIN_DELAY_MS = 300
-const OPEN_ASSETS = new Set(['/icon.svg', '/favicon.ico', '/apple-touch-icon.png'])
+const OPEN_ASSETS = new Set(['/icon.svg', '/favicon.ico', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'])
+// Die gebaute App-Hülle ist öffentlich, damit Freigabe-Links ohne Anmeldung
+// laden können. Archivdaten liegen ausschließlich hinter /api/archive/ und
+// bleiben weiterhin durch die Sitzung geschützt.
+const OPEN_STATIC = [
+  /^\/assets\/[A-Za-z0-9._-]+\.(?:js|css|woff2|png|svg|webp|jpg)$/,
+  /^\/(?:registerSW|sw)\.js$/,
+  /^\/workbox-[A-Za-z0-9]+\.js$/,
+]
+function openStatic(pathname: string): boolean {
+  return OPEN_ASSETS.has(pathname) || OPEN_STATIC.some(pattern => pattern.test(pathname))
+}
 
 function accessCode(): string {
   return process.env.AKTENWERK_ACCESS_PASSWORD || 'SchaechnerServer'
@@ -174,7 +185,7 @@ export function authMiddleware(req: IncomingMessage, res: ServerResponse, next: 
   // Link selbst ist das Geheimnis; die API prüft Ablauf, Widerruf und Passwort.
   if (pathname === '/share' || pathname.startsWith('/share/') || pathname.startsWith('/api/share/')) { next(); return }
   const method = req.method || 'GET'
-  if ((method === 'GET' || method === 'HEAD') && OPEN_ASSETS.has(pathname)) { next(); return }
+  if ((method === 'GET' || method === 'HEAD') && openStatic(pathname)) { next(); return }
   const accept = String(req.headers.accept || '')
   const html = (method === 'GET' || method === 'HEAD') && !pathname.startsWith('/api/') && (accept.includes('text/html') || pathname === '/')
   if (html) {
