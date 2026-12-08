@@ -1,6 +1,6 @@
 # Aktenwerk
 
-Aktenwerk erschließt Dokumente und Personen in einem Archiv auf dem App-Server, in einem WebDAV-Ordner oder bei Cloudflare Pages in R2. Es bietet Scans, Seitenabschriften, Metadaten, Steckbriefe, ausdrücklich belegte Beziehungen, einen Stammbaum und einen Zeitstrahl für Personen ohne bekannte Verbindung. Gleichnamige Personen behalten eigene IDs und werden nie automatisch zusammengeführt.
+Aktenwerk erschließt Dokumente und Personen in einer lokalen SQLite-Datenbank auf dem App-Server. Die Anwendung läuft als Docker-Container, zum Beispiel über Coolify; WebDAV wird nur noch für den einmaligen Import eines bestehenden Bestands gelesen. Es bietet Scans, Seitenabschriften, Metadaten, Steckbriefe, ausdrücklich belegte Beziehungen, einen Stammbaum und einen Zeitstrahl für Personen ohne bekannte Verbindung. Gleichnamige Personen behalten eigene IDs und werden nie automatisch zusammengeführt.
 
 Die Seite **Forschung** hält offene Fragen und Befunde getrennt von gesicherten Angaben fest. Zu jeder Frage gehören Bearbeitungsstand, Priorität, nächster Schritt sowie Verweise auf mehrere Personen und Dokumente. Bei zwei oder mehr Personen zeigt sie deren bekannte Lebensdaten und die Zahl der verknüpften Dokumente nebeneinander, ohne Identitäten automatisch zusammenzuführen. Ein Zähler zeigt Dokumente ohne Datierung und Seiten ohne Abschrift.
 
@@ -11,9 +11,9 @@ npm install
 npm run dev
 ```
 
-Der Server lauscht auf `0.0.0.0:5173` und zeigt im Terminal die lokale und die Netzwerkadresse. Die App ist nur mit Zugangscode erreichbar: Ohne Anmeldung erscheint eine eigene Anmeldeseite, und auch die Archiv-API verlangt den Code. Auch Geräte im selben Netzwerk können die angezeigte Netzwerkadresse öffnen. `npm run build` erstellt die Produktionsdateien; `npm start` beziehungsweise `npm run preview` startet die Vorschau ebenfalls auf `0.0.0.0` und schützt sie auf dieselbe Weise. In `vite.config.ts` sind `server.allowedHosts` und `preview.allowedHosts` auf `true` gesetzt, damit die App auch über eine eigene Domain (z. B. eine Coolify-Bereitstellung) ohne Host-Prüfblocker erreichbar ist.
+Der Server lauscht auf `0.0.0.0:5173` und zeigt im Terminal die lokale und die Netzwerkadresse. Die App ist nur mit Zugangscode erreichbar: Ohne Anmeldung erscheint eine eigene Anmeldeseite, und auch die Archiv-API verlangt den Code. Auch Geräte im selben Netzwerk können die angezeigte Netzwerkadresse öffnen. `npm run build` erstellt die Produktionsdateien; `npm start` startet den eigenständigen Produktionsserver auf `0.0.0.0:4184` (Port über `PORT` änderbar) und schützt ihn auf dieselbe Weise. `npm run preview` startet weiterhin die Vite-Vorschau. Der Produktionsserver benötigt kein Vite zur Laufzeit. In `vite.config.ts` sind `server.allowedHosts` und `preview.allowedHosts` auf `true` gesetzt, damit die App auch über eine eigene Domain (z. B. eine Coolify-Bereitstellung) ohne Host-Prüfblocker erreichbar ist.
 
-**Zugriff beachten:** Wer den App-Server erreicht, sieht ohne Zugangscode nur die Anmeldeseite; Archiv und API bleiben geschlossen. Der Standardcode liegt in `server/auth.ts` (`accessCode`) und lässt sich beim Start mit der Umgebungsvariable `AKTENWERK_ACCESS_PASSWORD` überschreiben. Die Anmeldung gilt 14 Tage und liegt als `HttpOnly`-Cookie im Browser; die Prüfung erfolgt zeitkonstant auf dem Server. Betreibe den Server weiterhin nur in einem vertrauenswürdigen Netz und richte für eine Veröffentlichung HTTPS ein. WebDAV- und Transkribus-Passwörter werden bei HTTP auf dem Weg vom Browser zum App-Server unverschlüsselt übertragen.
+**Zugriff beachten:** Wer den App-Server erreicht, sieht ohne Zugangscode nur die Anmeldeseite; Archiv und API bleiben geschlossen. Der Standardcode liegt in `server/auth.ts` (`accessCode`) und lässt sich beim Start mit der Umgebungsvariable `AKTENWERK_ACCESS_PASSWORD` überschreiben. Die Anmeldung gilt 14 Tage und liegt als `HttpOnly`-Cookie im Browser; die Prüfung erfolgt zeitkonstant auf dem Server. Betreibe den Server weiterhin nur in einem vertrauenswürdigen Netz und richte für eine Veröffentlichung HTTPS ein. Transkribus-Passwörter und die beim einmaligen WebDAV-Import eingegebenen Zugangsdaten werden bei HTTP unverschlüsselt übertragen; für den Betrieb außerhalb von localhost daher immer HTTPS über den Reverse Proxy verwenden.
 
 ## Mobilgeräte und PWA
 
@@ -39,49 +39,73 @@ AKTENWERK_HTTPS_KEY=/pfad/zum/schluessel.pem npm run preview
 
 Die Zertifikatsdateien gehören **nicht** in dieses Repository. `npm run dev` dient der Entwicklung; dessen Service Worker ist deaktiviert.
 
-## Speicherort und optionales WebDAV
+## Lokale Datenbank
 
-Ohne Einrichtung ist die App sofort nutzbar. Der lokale App-Server speichert Archiv und Originale in einer SQLite-Datenbank unter `.aktenwerk-data/archive.sqlite`. Mit `AKTENWERK_DATA_DIR` lässt sich der Ablageordner beim Start ändern. Eine WebDAV-Verbindung ist optional und wird in **Archiv & Export** eingerichtet. Eine typische Nextcloud-Datei-URL lautet `https://cloud.example/remote.php/dav/files/BENUTZERNAME/`.
+Aktenwerk speichert den gesamten Bestand in einer SQLite-Datenbank, standardmäßig unter `.aktenwerk-data/archive.sqlite`. Mit `AKTENWERK_DATA_DIR` lässt sich der Ordner ändern; im Docker-Image ist `/data` vorgegeben und als Volume eingebunden. Die Datenbank enthält:
 
-Beim ersten Start mit Daten aus einer älteren Aktenwerk-Version werden `archive.json`, `files/` und `backups/` einmal in die SQLite-Datenbank übernommen. Die alten Dateien bleiben zunächst als unveränderte Rückfallsicherung liegen; ab dann schreibt die App in die Datenbank. Das lokale SQLite-Archiv speichert:
+- `archive`: den versionierten Archivstand mit Dokumenten, Abschriften, HTR-Entwürfen, Lesenotizen, Signaturen, Dokumenttypen, Personen, Beziehungen, Forschungsfragen und Quellenverweisen;
+- `files`: unveränderte Originaldateien und PDF-Nutzungskopien als BLOB;
+- `backups`: bewusst angelegte vollständige ZIP-Sicherungen;
+- `metadata`: Einstellungen und technische Kennzeichen;
+- `import_runs`: protokollierte WebDAV-Importe;
+- `schema_migrations`: die angewendeten Datenbankschemata.
 
-- die Archivtabelle: Dokumentdaten, Abschriften, HTR-Entwürfe, Lesenotizen, Signaturen, Dokumenttypen, Personenprofile, Beziehungen, Forschungsfragen und Quellenverweise;
-- die Dateitabelle: unveränderte Originaldateien als BLOB;
-- die Backuptabelle: bewusst angelegte vollständige ZIP-Sicherungen.
+Die Datenbankdatei hat den Dateimodus `0600`, ist per `.gitignore` ausgeschlossen und wird nur vom Server geöffnet. Schreibvorgänge laufen transaktional mit Write-Ahead-Logging. Speichern mit ETags weist konkurrierende Änderungen zurück; danach das Archiv neu laden und die Änderung erneut eingeben.
 
-Bei einer WebDAV-Verbindung ist `archive.json` nur noch ein kleiner Index: Einstellungen und Referenzen auf Datensätze. Jedes Dokument, jede Person, Beziehung und Forschungsaufgabe liegt als eigene JSON-Datei unter `records/<typ>/<id>/<sha256>.json`. Unveränderte Originale liegen getrennt unter `files/`, automatisch erzeugte PDF-Nutzungskopien unter `derived/` und Backups unter `backups/`. Beim ersten Zugriff migriert Aktenwerk ein vorhandenes Archivformat 1 oder 2 innerhalb desselben WebDAV-Ordners. Die neuen Datensätze werden vor dem Index geschrieben; falls die Migration unterbrochen wird, bleibt der bisherige Index gültig. Alte Archive können weiterhin gelesen werden.
+### Datenbankschema ändern
 
-Beim Verbinden führt Aktenwerk einen Schreib- und Lesetest aus. Nextcloud-Ordner mit **Secure View** oder deaktiviertem Download eignen sich nicht: Dort kann WebDAV Dateien annehmen, aber die App darf sie anschließend nicht anzeigen oder prüfen. In diesem Fall Secure View für den Ordner deaktivieren oder einen eigenen Ordner mit Lese-, Schreib- und Löschrecht verwenden.
+Das Schema liegt in `server/migrations/` als nummerierte SQL-Dateien (`001-initial.sql`, `002-metadata-columns.sql`, …). Beim Start wendet der Server alle noch nicht registrierten Migrationen in einer Transaktion an und trägt sie in `schema_migrations` ein. Für eine neue Änderung:
 
-Die App speichert **keine neuen Archivdaten in IndexedDB oder localStorage des Browsers**. Geöffnete Daten befinden sich während der Arbeit vorübergehend im Arbeitsspeicher. SQLite schreibt Änderungen dauerhaft auf den App-Server; Transaktionen und Write-Ahead-Logging schützen vor halbfertigen Aktualisierungen. WebDAV-Zugangsdaten werden ausschließlich serverseitig in der lokalen SQLite-Metadatentabelle gespeichert und nach einem Neustart automatisch wieder geladen. Die Datenbankdatei hat den Dateimodus `0600`, ist per `.gitignore` ausgeschlossen und die Zugangsdaten werden weder an den Browser zurückgegeben noch in ein Backup exportiert. Speichern mit ETags weist konkurrierende Änderungen zurück; danach das Archiv neu laden und die Änderung erneut eingeben.
+1. Eine neue Datei mit der nächsten Nummer anlegen, zum Beispiel `003-neue-tabelle.sql`. Bestehende Migrationen nie nachträglich ändern.
+2. `npm run db:migrate` lokal ausführen und `npm run db:stats` prüfen.
+3. Die Datei mit committen. Beim nächsten Containerstart wird sie automatisch angewendet.
 
-Ein altes Aktenwerk-Browserarchiv wird beim Start nur gelesen. Seine Originale und Texte werden in das aktive Archiv übertragen, wieder gelesen und per SHA-256 verglichen. Zusätzlich wird ein vollständiges ZIP im Archiv erzeugt. **Erst nach erfolgreicher Prüfung** wird die alte IndexedDB gelöscht. Beim späteren Wechsel vom Serverarchiv zu WebDAV überträgt **Alles zu WebDAV hochladen** Originale, Metadaten, Abschriften, Personen, Beziehungen und Forschungsfragen, liest die Daten zur Prüfung erneut ein und legt ein WebDAV-ZIP an; danach wird der lokale Serverbestand entfernt. Wenn die Übertragung scheitert, bleibt der Serverbestand erhalten.
+Vor jeder Migration einer bereits gefüllten Datenbank legt der Server eine Datei `archive.sqlite.pre-v<alt>-<zeitstempel>.bak` im Datenordner ab. Für große Umbauten zusätzlich ein ZIP-Backup über die Oberfläche oder ein Dateisystem-Backup des `/data`-Volumes erstellen. Migrationen müssen rückwärtskompatibel mit den vorhandenen Daten sein; ein Rollback erfolgt durch Zurückkopieren der `.bak`-Datei bei gestopptem Container.
 
-Der Aufruf über eine HTTP-Netzwerkadresse stellt im Browser `crypto.randomUUID` und `crypto.subtle` oft nicht bereit. Aktenwerk erzeugt deshalb IDs mit `crypto.getRandomValues` und berechnet SHA-256 auch ohne `crypto.subtle`.
+Aktenwerk ist für **eine** Serverinstanz mit dieser SQLite-Datei ausgelegt. Keine mehreren Replikate gleichzeitig auf dasselbe Volume starten. Für horizontale Skalierung wäre später ein Wechsel auf eine Server-Datenbank nötig; die SQL-Schicht ist dafür in `server/db.ts` gekapselt.
 
-## Auf Cloudflare Pages mit lokalem Archivserver betreiben
+## WebDAV einmalig importieren
 
-Pages liefert die Oberfläche aus; die SQLite-Datenbank bleibt auf dem Rechner, auf dem der Aktenwerk-App-Server läuft. Eine Pages Function leitet API-Anfragen verschlüsselt über Cloudflare One an diesen Server weiter. So braucht die Archivablage weder R2 noch WebDAV.
+WebDAV ist kein aktiver Speicher mehr. Es dient nur dazu, einen bestehenden Aktenwerk-Bestand in die lokale Datenbank zu übernehmen. In **Archiv & Export → Lokale Datenbank** die WebDAV-Datei-URL, den Archivordner sowie Benutzername und App-Passwort eingeben und **In die lokale Datenbank importieren** wählen. Der Import liest:
 
-1. Auf dem Rechner mit dem Archiv `npm install`, `npm run build` und `npm start` ausführen. Die Produktionsvorschau mit API lauscht auf `0.0.0.0:4184`; SQLite liegt in `.aktenwerk-data/archive.sqlite`.
-2. In Cloudflare One einen Tunnel mit einer eigenen API-Hostname-Route erstellen und den Dienst auf `http://localhost:4184` zeigen lassen. Den Hostnamen mit einer Access-Anwendung schützen, die **Service Auth** verlangt. Der Rechner selbst braucht keine offenen eingehenden Ports; `cloudflared` baut den ausgehenden Tunnel auf.
-3. Einen Cloudflare Access Service Token anlegen. In den Pages-Projekteinstellungen `AKTENWERK_API_ORIGIN` als HTTPS-Ursprung des API-Hostnamens setzen, zum Beispiel `https://aktenwerk-api.example.org`. `AKTENWERK_CF_ACCESS_CLIENT_ID` und `AKTENWERK_CF_ACCESS_CLIENT_SECRET` als Secrets speichern.
-4. Das Pages-Projekt aus diesem Git-Repository bauen: Befehl `npm run build`, Ausgabeordner `dist`, Projektwurzel ist das Repository. `functions/` muss beim Pages-Build enthalten sein. Nach dem Verbinden oder Ändern der Variablen neu deployen.
+- `archive.json` im aktuellen Split-Format (Version 3) oder als älteres Gesamtmanifest (Version 1/2),
+- alle Originaldateien unter `files/<dokument>/<datei>--<name>`,
+- vorhandene PDF-Nutzungskopien unter `derived/<dokument>/document.pdf`.
 
-Die Service Function sendet `/api/*` mit dem Service Token durch den Tunnel an den lokalen App-Server. Anmeldung und Sitzungsprüfung laufen über `/api/auth/*` auf dieselbe Weise: Die App zeigt ihre Zugangsseite, bevor Oberfläche und Archiv erscheinen. Öffne die App weiterhin unter deiner Pages-Adresse. Der Tunnel-Hostname sollte ausschließlich durch Access geschützt sein; die Service-Token-Werte gehören weder in den Browser noch in Git.
+Personen, Beziehungen und Forschungsfragen werden mit übernommen. ZIP-Backups aus dem WebDAV-Ordner werden nicht automatisch übertragen; sie lassen sich bei Bedarf separat herunterladen und über **Backup importieren** einlesen. Fehlende Originaldateien werden gezählt und im Ergebnis gemeldet.
 
-### Cloud-Speicher als Alternative
+Ist die lokale Datenbank bereits gefüllt, verweigert der Import den Lauf, solange nicht **Vorhandene lokale Daten ersetzen** aktiviert ist. In diesem Fall wird vorher die SQLite-Datei als `archive.sqlite.pre-webdav-import-*.bak` gesichert; vorhandene Backups in der Datenbank bleiben erhalten.
 
-Wenn der lokale App-Server dauerhaft nicht verfügbar sein soll, bieten die Pages Functions alternativ R2 oder WebDAV:
+Für eine automatisierte Migration direkt beim Deployment des Coolify-Containers können die Zugangsdaten als Umgebungsvariablen gesetzt werden:
 
-- **R2:** Im Cloudflare-Dashboard einen R2-Bucket anlegen. Im **Pages-Projekt → Settings → Bindings** eine R2-Bucket-Bindung mit dem Variablennamen `ARCHIVE_BUCKET` auf diesen Bucket setzen. Auch für Preview-Deployments die Bindung einrichten, falls sie dort funktionieren sollen. R2 muss im verwendeten Cloudflare-Konto aktiviert sein.
-- **WebDAV:** Einen leeren Zielordner in Nextcloud oder einem anderen WebDAV-Server anlegen. Im **Pages-Projekt → Settings → Variables and Secrets** drei Secrets setzen: `AKTENWERK_WEBDAV_URL` (volle HTTPS-URL **dieses Zielordners**, abschließender Schrägstrich), `AKTENWERK_WEBDAV_USERNAME` und `AKTENWERK_WEBDAV_PASSWORD` (vorzugsweise ein App-Passwort). Die URL darf keine Zugangsdaten enthalten. Wenn R2 und WebDAV konfiguriert sind, verwendet die App R2. Bei WebDAV als Cloud-Speicher werden diese Werte serverseitig gesetzt; das Formular zum interaktiven Verbinden ist in der Cloud-Ansicht ausgeblendet.
+```bash
+AKTENWERK_IMPORT_WEBDAV_URL=https://cloud.example/remote.php/dav/files/BENUTZER/
+AKTENWERK_IMPORT_WEBDAV_FOLDER=Aktenwerk
+AKTENWERK_IMPORT_WEBDAV_USERNAME=benutzer
+AKTENWERK_IMPORT_WEBDAV_PASSWORD=app-passwort
+```
 
-Das Pages-Projekt muss Git-basiert gebaut werden, damit Pages die Functions veröffentlicht; das Repository muss Projektwurzel sein. Nach dem Setzen von Bindungen oder Secrets **neu deployen**. Für den lokalen Server muss `https://DEINE-DOMAIN/api/webdav/status` JSON liefern: ohne Anmeldung HTTP 401 mit `"error":"Anmeldung erforderlich."`, mit Sitzungscookie `"mode":"local"`. HTML bedeutet, dass Pages die Function nicht erreicht; JSON mit HTTP 502 bedeutet, dass der lokale Tunnelserver nicht erreichbar ist. Wenn ein vorgeschalteter Worker `/api/*` übernimmt, muss er Anfragen an Pages weiterreichen. Schütze die öffentliche Oberfläche zusätzlich mit Cloudflare Access. Bei verbundenem App-Server gilt für Archiv und API der Aktenwerk-Zugangscode; reine R2- oder WebDAV-Varianten ohne App-Server besitzen keinen eigenen Zugangscode.
+Beim Start prüft der Server, ob die Datenbank leer ist. Nur dann liest er den WebDAV-Bestand einmalig ein und protokolliert das Ergebnis im Container-Log. Danach die vier Variablen wieder entfernen; die Anwendung schreibt nie zurück nach WebDAV. Nextcloud-Ordner mit **Secure View** oder deaktiviertem Download eignen sich nicht, weil die Originale sonst nicht gelesen werden können.
 
-Für die optionale Handschriftenerkennung zusätzlich ein Pages-Secret `AKTENWERK_SESSION_SECRET` mit mindestens 32 zufälligen Zeichen setzen und neu deployen. Es verschlüsselt das zeitlich begrenzte Transkribus-Sitzungscookie. Das Transkribus-Passwort wird nicht im Archiv gespeichert. Ohne das Secret funktioniert das Archiv weiterhin, aber die HTR-API meldet einen Einrichtungsfehler.
+## Docker und Coolify
 
-Die R2-Alternative lässt sich lokal nach `npm run build` mit `npx wrangler pages dev dist --r2=ARCHIVE_BUCKET` ausführen; die Simulation verwendet eigene Daten. Ein vorhandenes Serverarchiv kann über **Vollbackup als ZIP** gesichert und in einer anderen Aktenwerk-Instanz importiert werden. **Keine** Archivdateien oder Secrets in Git committen.
+Das Repository enthält ein mehrstufiges `Dockerfile`, eine `docker-compose.yml` und dokumentierte Umgebungsvariablen. Das Image baut die Oberfläche mit Vite und startet anschließend `server/serve.ts` ohne Vite zur Laufzeit. Das Volume `aktenwerk-data` wird auf `/data` eingebunden; dort liegt `archive.sqlite` samt WAL-Dateien und Migrationssicherungen.
+
+Lokal:
+
+```bash
+AKTENWERK_ACCESS_PASSWORD='ein-langes-passwort' docker compose up --build
+```
+
+Danach `http://localhost:4184` öffnen. In Coolify:
+
+1. **New Resource → Docker Compose** wählen und dieses Repository sowie `docker-compose.yml` als Compose-Datei eintragen.
+2. Unter **Environment Variables** mindestens `AKTENWERK_ACCESS_PASSWORD` setzen. Für die einmalige Migration die vier `AKTENWERK_IMPORT_WEBDAV_*`-Variablen ergänzen.
+3. Das persistente Volume `aktenwerk-data` beibehalten und ein Backup des Volumes einplanen.
+4. Als Port **4184** eintragen und eine Domain mit HTTPS zuweisen. Der Healthcheck fragt `/healthz` ab.
+5. Deployen, Container-Log auf den Import prüfen, danach die WebDAV-Zugangsdaten aus den Umgebungsvariablen entfernen und erneut deployen.
+
+Die vollständige Schritt-für-Schritt-Anleitung steht in [`COOLIFY.md`](COOLIFY.md).
 
 ## Dokumente und Abschriften
 
@@ -111,7 +135,7 @@ Bei HTTP 401/403 zuerst Zugangsdaten und API-Tarif prüfen; bei fehlendem Ergebn
 
 ## Sicherungen und Wiederherstellung
 
-„Vollbackup als ZIP“ lädt die gesamte Sammlung herunter. „Vollbackup auf Server“ oder „Vollbackup nach WebDAV“ legt das ZIP im aktiven Archiv unter `backups/` ab. Das ZIP enthält Originale, vorhandene PDF-Nutzungskopien, `manifest.json`, lesbare `transcripts/*.txt` und `profiles/*.txt` sowie `catalog.csv`, `people.csv`, `relations.csv` und `research.csv`. Es kann wieder importiert werden; vorhandene Dokumente, Personen und Forschungsfragen mit derselben internen ID werden aktualisiert. Backups der früheren Versionen 1–5 bleiben lesbar; neue Backups verwenden Version 6.
+„Vollbackup als ZIP“ lädt die gesamte Sammlung herunter. „Vollbackup in Datenbank ablegen“ speichert das ZIP in der Tabelle `backups` der lokalen SQLite-Datenbank. Das ZIP enthält Originale, vorhandene PDF-Nutzungskopien, `manifest.json`, lesbare `transcripts/*.txt` und `profiles/*.txt` sowie `catalog.csv`, `people.csv`, `relations.csv` und `research.csv`. Es kann wieder importiert werden; vorhandene Dokumente, Personen und Forschungsfragen mit derselben internen ID werden aktualisiert. Backups der früheren Versionen 1–5 bleiben lesbar; neue Backups verwenden Version 6.
 
 Ein ZIP im selben Speicherort schützt vor versehentlichem Überschreiben im laufenden Archiv, aber nicht vor Ausfall oder Verlust dieses Speicherorts. Für eine unabhängige Sicherung das ZIP zusätzlich auf einem zweiten Speicherort ablegen.
 
@@ -138,4 +162,4 @@ Dokument- und Personenänderungen werden nach kurzer Eingabepause gebündelt ges
 
 ## Grenzen
 
-Der WebDAV-Modus lädt beim Öffnen nur den kleinen Katalog. Originale und PDF-Nutzungskopien werden erst für Vorschau, HTR und Export angefordert. Sehr große Einzeldateien sind derzeit auf 100 MB begrenzt. Bei RAW-Dateien kann die eingebettete Vorschau kleiner als das eigentliche Sensorbild sein; maßgeblich für Auswertungen bleibt das archivierte Original. Die PDF-Nutzungskopie wird nur erstellt, wenn alle Seiten zusammen höchstens 150 MB umfassen; darüber hinaus – oder wenn das Gerät die PDF-Erstellung nicht verarbeitet – wird die Nutzungskopie mit Hinweis übersprungen, die Originale werden trotzdem vollständig gespeichert. Beim Erfassen zeigt der Fortschritt, welche Datei gerade gesichert wird. Großdateien sind derzeit; vollständige ZIP-Backups werden im Arbeitsspeicher erzeugt und sollten bei sehr großen Archiven zusätzlich extern automatisiert werden. Scannerdateien werden mit der üblichen Gerätesoftware erstellt und anschließend importiert; die eingebaute Kamera fotografiert dagegen mit Live-Ansicht, Kamerawechsel und Rückfall auf die Systemkamera. Eine native Nextcloud-App mit Benutzerverwaltung ist noch nicht enthalten.
+Beim Öffnen lädt die App nur den Katalog; Originale und PDF-Nutzungskopien werden erst für Vorschau, HTR und Export über die Archiv-API angefordert. Die SQLite-Datenbank ist auf eine gleichzeitig schreibende Serverinstanz ausgelegt. Sehr große Einzeldateien sind derzeit auf 100 MB begrenzt. Bei RAW-Dateien kann die eingebettete Vorschau kleiner als das eigentliche Sensorbild sein; maßgeblich für Auswertungen bleibt das archivierte Original. Die PDF-Nutzungskopie wird nur erstellt, wenn alle Seiten zusammen höchstens 150 MB umfassen; darüber hinaus – oder wenn das Gerät die PDF-Erstellung nicht verarbeitet – wird die Nutzungskopie mit Hinweis übersprungen, die Originale werden trotzdem vollständig gespeichert. Beim Erfassen zeigt der Fortschritt, welche Datei gerade gesichert wird. Großdateien sind derzeit; vollständige ZIP-Backups werden im Arbeitsspeicher erzeugt und sollten bei sehr großen Archiven zusätzlich extern automatisiert werden. Scannerdateien werden mit der üblichen Gerätesoftware erstellt und anschließend importiert; die eingebaute Kamera fotografiert dagegen mit Live-Ansicht, Kamerawechsel und Rückfall auf die Systemkamera. Eine native Nextcloud-App mit Benutzerverwaltung ist noch nicht enthalten.

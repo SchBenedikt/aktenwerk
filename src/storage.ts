@@ -51,8 +51,8 @@ export async function restoreDocuments(imported: ArchiveDocument[], importedForm
   return (await import('./remote')).remoteRestoreDocuments(imported, importedFormat, importedTypes, people, relations, researchTasks)
 }
 
-// This reader exists only to move archives created by older Aktenwerk versions to WebDAV.
-// No new record is ever written to IndexedDB.
+// This reader exists only to move archives created by older Aktenwerk versions
+// into the local server database. No new record is ever written to IndexedDB.
 const LEGACY_DB = 'aktenwerk-archiv'
 function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => { req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error) })

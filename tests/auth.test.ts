@@ -73,7 +73,7 @@ test('Ohne Anmeldung erscheint die Anmeldeseite statt der App', async () => {
 
 test('API-Anfragen ohne Anmeldung erhalten 401', async () => {
   const { res, result, done } = response()
-  authMiddleware(request({ accept: '*/*' }, 'GET', '/api/webdav/snapshot'), res, () => assert.fail('weitergereicht'))
+  authMiddleware(request({ accept: '*/*' }, 'GET', '/api/archive/snapshot'), res, () => assert.fail('weitergereicht'))
   await done
   assert.equal(result.status, 401)
   assert.match(result.headers['Content-Type'], /application\/json/)
