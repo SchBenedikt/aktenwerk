@@ -5,6 +5,16 @@ import { formatExactDate } from './storage'
 import { openSharedProject, sharedFileUrl, type ShareView, type SharedSource } from './share'
 
 const formatDate = (value: string | null) => value ? new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: 'long', year: 'numeric' }).format(new Date(value)) : ''
+const passwordKey = (token: string) => `aktenwerk-share-password:${token}`
+function readSharePassword(token: string): string {
+  try { return sessionStorage.getItem(passwordKey(token)) || '' } catch { return '' }
+}
+function storeSharePassword(token: string, value: string): void {
+  try {
+    if (value) sessionStorage.setItem(passwordKey(token), value)
+    else sessionStorage.removeItem(passwordKey(token))
+  } catch { /* privater Modus ohne Sitzungsspeicher */ }
+}
 const formatSize = (bytes: number) => bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`
 
 function citationOf(source: SharedSource): string {
@@ -22,14 +32,23 @@ export default function SharePage({ token }: { token: string }) {
   async function load(value = '') {
     try {
       const shared = await openSharedProject(token, value)
+      storeSharePassword(token, value)
       setView(shared); setPhase('open'); setError('')
     } catch (failure) {
       const reason = failure as Error & { passwordRequired?: boolean; status?: number }
-      if (reason.passwordRequired || reason.status === 401) { setPhase('password'); setError(value ? reason.message : '') }
-      else { setError(reason.message); setPhase('error') }
+      if (reason.passwordRequired || reason.status === 401 || reason.status === 429) {
+        if (reason.status !== 429) storeSharePassword(token, '')
+        setPhase('password'); setError(value ? reason.message : '')
+      } else { setError(reason.message); setPhase('error') }
     }
   }
-  useEffect(() => { void load('') }, [token])
+  useEffect(() => { void load(readSharePassword(token)) }, [token])
+  useEffect(() => {
+    if (!view) return
+    const previous = document.title
+    document.title = `${view.project.name || 'Projektskizze'} · ${view.project.code || 'Aktenwerk'}`
+    return () => { document.title = previous }
+  }, [view])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -51,6 +70,7 @@ export default function SharePage({ token }: { token: string }) {
         <label htmlFor="share-password">Passwort</label>
         <input id="share-password" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} autoFocus required />
         <button className="primary-btn" type="submit" disabled={busy || !password}>{busy ? 'Wird geprüft …' : 'Freigabe ansehen'}</button>
+        <small>Das Passwort bleibt für diesen Tab gespeichert; der Link selbst enthält es nicht.</small>
       </form>
     </div>
   </div>
@@ -81,7 +101,7 @@ export default function SharePage({ token }: { token: string }) {
           return <article className="share-candidate" key={candidate.code}>
             <div className="share-candidate-head"><strong>{candidate.code}</strong><span className={`share-status share-status-${candidate.status}`}>{CANDIDATE_STATUS[candidate.status]}</span></div>
             <h2>{candidate.title || 'Ohne Bezeichnung'}</h2>
-            <p className="share-candidate-meta">{[candidate.kind, settings.showProvenance && candidate.repository, settings.showProvenance && candidate.reference].filter(Boolean).join(' · ')}</p>
+            <p className="share-candidate-meta">{[candidate.kind, candidate.dateLabel, settings.showProvenance && candidate.place, settings.showProvenance && candidate.repository, settings.showProvenance && candidate.reference].filter(Boolean).join(' · ')}</p>
             {settings.showProvenance && candidate.url && <a className="share-link" href={candidate.url} target="_blank" rel="noreferrer noopener">Online-Fundstelle <ArrowUpRight size={13} /></a>}
             {settings.showCandidateNotes && candidate.note && <p className="share-candidate-note">{candidate.note}</p>}
             {source && <div className="share-linked"><Link2 size={14} /><span>Verknüpft mit {source.code} · {source.title}</span></div>}

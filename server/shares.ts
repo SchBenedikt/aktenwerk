@@ -46,6 +46,8 @@ export type SharedCandidate = {
   title: string
   kind: string
   status: string
+  dateLabel?: string
+  place?: string
   repository?: string
   reference?: string
   url?: string
@@ -93,9 +95,22 @@ export type ShareView = {
 
 const MAX_PASSWORD_BYTES = 200
 const WRONG_PASSWORD_DELAY_MS = 250
+const PASSWORD_FAILURE_WINDOW_MS = 10 * 60 * 1000
+const PASSWORD_FAILURE_LIMIT = 6
+const passwordFailures = new Map<string, number[]>()
+
+function recentPasswordFailures(id: string): number[] {
+  const now = Date.now()
+  const recent = (passwordFailures.get(id) || []).filter(time => now - time < PASSWORD_FAILURE_WINDOW_MS)
+  if (recent.length) passwordFailures.set(id, recent)
+  else passwordFailures.delete(id)
+  return recent
+}
+/** Nur für Tests: bremst sonst gültige Versuche nach einer Serie falscher Passwörter. */
+export function resetShareThrottle(): void { passwordFailures.clear() }
 
 function sendJson(res: ServerResponse, status: number, data: unknown): void {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex' })
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex', 'Referrer-Policy': 'no-referrer' })
   res.end(JSON.stringify(data))
 }
 
@@ -183,7 +198,7 @@ async function shareRow(id: string): Promise<ShareRow | null> {
 }
 
 type ServerCandidate = {
-  id: string; code: string; title: string; kind: string; repository: string; reference: string; url: string; note: string; status: string; documentId: string
+  id: string; code: string; title: string; kind: string; dateLabel: string; place: string; repository: string; reference: string; url: string; note: string; status: string; documentId: string
 }
 type ServerNote = { id: string; text: string; shared: boolean; createdAt: string; updatedAt: string }
 type ServerProject = {
@@ -217,6 +232,8 @@ function normalizeProject(value: Record<string, unknown> | undefined): ServerPro
       code: String(candidate.code || `Q${index + 1}`),
       title: String(candidate.title || ''),
       kind: String(candidate.kind || 'Sonstiges'),
+      dateLabel: String(candidate.dateLabel || ''),
+      place: String(candidate.place || ''),
       repository: String(candidate.repository || ''),
       reference: String(candidate.reference || ''),
       url: String(candidate.url || ''),
@@ -234,11 +251,16 @@ async function openShare(id: string, password: string): Promise<ShareAccess> {
   if (!row || row.revoked_at) throw Object.assign(new Error('Dieser Freigabe-Link ist nicht mehr gültig.'), { status: 404 })
   if (row.expires_at && Date.parse(row.expires_at) <= Date.now()) throw Object.assign(new Error('Dieser Freigabe-Link ist abgelaufen.'), { status: 410 })
   if (row.password_hash) {
+    if (recentPasswordFailures(id).length >= PASSWORD_FAILURE_LIMIT) {
+      throw Object.assign(new Error('Zu viele falsche Passwortversuche. Bitte in einigen Minuten erneut versuchen.'), { status: 429, passwordRequired: true })
+    }
     const candidate = password.slice(0, MAX_PASSWORD_BYTES)
     if (!passwordMatches(row.password_hash, candidate)) {
+      passwordFailures.set(id, [...recentPasswordFailures(id), Date.now()])
       await new Promise(resolve => setTimeout(resolve, WRONG_PASSWORD_DELAY_MS))
       throw Object.assign(new Error('Das Freigabepasswort ist nicht richtig.'), { status: 401, passwordRequired: true })
     }
+    passwordFailures.delete(id)
   }
   const manifest = (await readSnapshot()).manifest
   const raw = (manifest.projects || []).find(project => project.id === row.project_id) as Record<string, unknown> | undefined
@@ -280,7 +302,11 @@ async function viewOf(access: ShareAccess): Promise<ShareView> {
   const manifest = (await readSnapshot()).manifest
   const candidates = project.candidates.map(candidate => {
     const shared: SharedCandidate = { code: candidate.code, title: candidate.title, kind: candidate.kind, status: candidate.status, documentId: settings.showSources ? candidate.documentId : '' }
-    if (settings.showProvenance) { shared.repository = candidate.repository; shared.reference = candidate.reference; shared.url = candidate.url }
+    if (settings.showProvenance) {
+      shared.repository = candidate.repository; shared.reference = candidate.reference; shared.url = candidate.url
+      if (candidate.dateLabel) shared.dateLabel = candidate.dateLabel
+      if (candidate.place) shared.place = candidate.place
+    }
     if (settings.showCandidateNotes) shared.note = candidate.note
     return shared
   })
@@ -342,7 +368,17 @@ async function handleFile(req: IncomingMessage, res: ServerResponse, id: string,
   if (!asset) { sendJson(res, 404, { error: 'Datei nicht gefunden.' }); return }
   const bytes = await readFile(['files', docId, `${assetId}--${name}`])
   if (!bytes) { sendJson(res, 404, { error: 'Datei nicht gefunden.' }); return }
-  res.writeHead(200, { 'Content-Type': asset.type || 'application/octet-stream', 'Content-Length': bytes.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
+  const fileName = asset.name || name
+  const fallbackName = fileName.replace(/[^\x20-\x7E]|["\\]/g, '_')
+  res.writeHead(200, {
+    'Content-Type': asset.type || 'application/octet-stream',
+    'Content-Length': bytes.length,
+    'Content-Disposition': `attachment; filename="${fallbackName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Robots-Tag': 'noindex',
+    'Referrer-Policy': 'no-referrer',
+  })
   res.end(req.method === 'HEAD' ? undefined : bytes)
 }
 

@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { closeDatabase, initialManifest, putSnapshot, schemaVersion, type ArchiveManifest } from '../server/db'
-import { createShare, listShares, readSharedProject, revokeShare } from '../server/shares'
+import { createShare, listShares, readSharedProject, resetShareThrottle, revokeShare } from '../server/shares'
 
 const now = '2026-12-08T10:00:00.000Z'
 const dataDirectory = await mkdtemp(path.join(tmpdir(), 'aktenwerk-share-'))
@@ -18,7 +18,7 @@ const project = {
   ],
   createdAt: now, updatedAt: now,
   candidates: [
-    { id: 'candidate-1', number: 2, code: 'SCH-00002', title: 'Taufregister 1881', kind: 'Kirchenbuch', repository: 'Pfarrarchiv', reference: 'KB 12', url: 'https://example.org/kb12', note: 'Noch nicht digitalisiert', status: 'linked', documentId: 'doc-1', createdAt: now, updatedAt: now },
+    { id: 'candidate-1', number: 2, code: 'SCH-00002', title: 'Taufregister 1881', kind: 'Kirchenbuch', dateLabel: '1881', place: 'Musterstadt', repository: 'Pfarrarchiv', reference: 'KB 12', url: 'https://example.org/kb12', note: 'Noch nicht digitalisiert', status: 'linked', documentId: 'doc-1', createdAt: now, updatedAt: now },
   ],
 }
 const document = {
@@ -46,6 +46,7 @@ test('share links apply password, settings, expiry and revocation to project dat
     assert.equal(view.project.notes.length, 0)
     assert.equal(view.project.candidates[0].code, 'SCH-00002')
     assert.equal(view.project.candidates[0].repository, undefined)
+    assert.equal(view.project.candidates[0].dateLabel, undefined)
     assert.equal(view.project.candidates[0].note, undefined)
     assert.equal(view.sources.length, 1)
     assert.equal(view.sources[0].citation, 'Pfarrarchiv, KB 12, Bl. 8r.')
@@ -55,6 +56,8 @@ test('share links apply password, settings, expiry and revocation to project dat
     const withFiles = await readSharedProject(open.id, '')
     assert.ok(withFiles.downloadKey)
     assert.deepEqual(withFiles.project.notes.map(note => note.text), ['Tauf- und Heiratsregister prüfen'])
+    assert.equal(withFiles.project.candidates[0].dateLabel, '1881')
+    assert.equal(withFiles.project.candidates[0].place, 'Musterstadt')
     assert.equal(withFiles.sources[0].assets?.[0].name, 'scan.pdf')
 
     const expired = await createShare({ projectId: 'project-1', expiresAt: '2020-01-01T00:00:00.000Z' })
@@ -64,6 +67,13 @@ test('share links apply password, settings, expiry and revocation to project dat
     await revokeShare(share.id)
     await assert.rejects(readSharedProject(share.id, 'geheim'), /nicht mehr gültig/)
     assert.equal((await listShares('project-1')).find(item => item.id === share.id)?.revokedAt !== null, true)
+
+    resetShareThrottle()
+    const limited = await createShare({ projectId: 'project-1', password: 'geheim' })
+    for (let attempt = 0; attempt < 6; attempt++) await assert.rejects(readSharedProject(limited.id, 'falsch'), /passwort/i)
+    await assert.rejects(readSharedProject(limited.id, 'geheim'), /zu viele/i)
+    resetShareThrottle()
+    assert.equal((await readSharedProject(limited.id, 'geheim')).project.code, 'SCH-00001')
   } finally {
     await closeDatabase()
     await rm(dataDirectory, { recursive: true, force: true })

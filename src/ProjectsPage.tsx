@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, Check, Copy, Download, FolderKanban, Link2, Plus, Search, Share2, Trash2, Unlink } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Check, Copy, Download, FolderKanban, Link2, Plus, Search, Share2, Trash2, Unlink } from 'lucide-react'
 import type { ArchiveDocument, IdFormat } from './storage'
 import { formatCode } from './storage'
 import type { CandidateStatus, Project } from './projects'
@@ -114,12 +114,16 @@ export default function ProjectsPage({ projects, docs, idFormat, initialProjectI
   }
   async function addShare() {
     if (!draft) return
+    if (changed) { announce('Bitte das Projekt zuerst speichern – Freigaben zeigen den gespeicherten Stand.'); return }
     setShareBusy(true)
     try {
       const created = await createProjectShare({ projectId: draft.id, label: shareForm.label, password: shareForm.password, expiresAt: expiryDate(shareForm.expiry), settings: shareForm.settings })
       setShares(list => [created, ...list])
       setShareForm(form => ({ ...form, label: '', password: '' }))
-      announce('Freigabe-Link erstellt. Er nutzt den gespeicherten Projektstand.')
+      const url = shareUrl(created.id)
+      let copied = false
+      try { await navigator.clipboard.writeText(url); copied = true } catch { /* manuell kopieren */ }
+      announce(copied ? 'Freigabe-Link erstellt und kopiert. Er nutzt den gespeicherten Projektstand.' : `Freigabe-Link erstellt: ${url}`)
     } catch (error) { announce(`Freigabe: ${(error as Error).message}`) }
     finally { setShareBusy(false) }
   }
@@ -282,8 +286,8 @@ export default function ProjectsPage({ projects, docs, idFormat, initialProjectI
           </div>
           <div className="share-list">
             {shares.map(share => <article key={share.id} className={share.revokedAt ? 'revoked' : ''}>
-              <div className="share-list-head"><strong>{share.label}</strong><span>{share.revokedAt ? 'Widerrufen' : share.expiresAt ? `bis ${new Date(share.expiresAt).toLocaleDateString('de-DE')}` : 'unbegrenzt'}{share.passwordProtected ? ' · Passwort' : ' · ohne Passwort'}</span></div>
-              <div className="share-link-row"><input readOnly aria-label={`Link ${share.label}`} value={shareUrl(share.id)} onFocus={event => event.currentTarget.select()} /><button className="icon-btn" aria-label="Link kopieren" onClick={() => void copyShare(share.id)}><Copy size={15} /></button>{!share.revokedAt && <button className="text-link" disabled={shareBusy} onClick={() => void revoke(share.id)}>Widerrufen</button>}</div>
+              <div className="share-list-head"><strong>{share.label}</strong><span>{share.revokedAt ? 'Widerrufen' : share.expiresAt && Date.parse(share.expiresAt) <= Date.now() ? 'abgelaufen' : share.expiresAt ? `bis ${new Date(share.expiresAt).toLocaleDateString('de-DE')}` : 'unbegrenzt'}{share.passwordProtected ? ' · Passwort' : ' · ohne Passwort'}</span></div>
+              <div className="share-link-row"><input readOnly aria-label={`Link ${share.label}`} value={shareUrl(share.id)} onFocus={event => event.currentTarget.select()} /><button className="icon-btn" aria-label="Link kopieren" onClick={() => void copyShare(share.id)}><Copy size={15} /></button>{!share.revokedAt && <a className="icon-btn" href={shareUrl(share.id)} target="_blank" rel="noreferrer noopener" aria-label="Freigabe im neuen Tab öffnen" title="Freigabe im neuen Tab öffnen"><ArrowUpRight size={15} /></a>}{!share.revokedAt && <button className="text-link" disabled={shareBusy} onClick={() => void revoke(share.id)}>Widerrufen</button>}</div>
               <div className="share-badges">{SHARE_SETTING_LABELS.filter(item => share.settings[item.key]).map(item => <span key={item.key}>{item.label}</span>)}{!SHARE_SETTING_LABELS.some(item => share.settings[item.key]) && <span>Nur Projekt und Kandidaten</span>}</div>
             </article>)}
             {!shares.length && <p className="soft-copy">Noch kein Freigabe-Link für dieses Projekt.</p>}

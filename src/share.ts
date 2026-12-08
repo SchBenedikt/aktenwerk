@@ -24,6 +24,8 @@ export type SharedCandidate = {
   title: string
   kind: string
   status: CandidateStatus
+  dateLabel?: string
+  place?: string
   repository?: string
   reference?: string
   url?: string
