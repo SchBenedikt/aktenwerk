@@ -48,13 +48,14 @@ Aktenwerk speichert den gesamten Bestand in einer SQLite-Datenbank, standardmä�
 - `backups`: bewusst angelegte vollständige ZIP-Sicherungen;
 - `metadata`: Einstellungen und technische Kennzeichen;
 - `import_runs`: protokollierte WebDAV-Importe;
+- `shares`: Freigabe-Links für Projekte samt Einstellungen, Passwort-Hash und Ablaufdatum;
 - `schema_migrations`: die angewendeten Datenbankschemata.
 
 Die Datenbankdatei hat den Dateimodus `0600`, ist per `.gitignore` ausgeschlossen und wird nur vom Server geöffnet. Schreibvorgänge laufen transaktional mit Write-Ahead-Logging. Speichern mit ETags weist konkurrierende Änderungen zurück; danach das Archiv neu laden und die Änderung erneut eingeben.
 
 ### Datenbankschema ändern
 
-Das Schema liegt in `server/migrations/` als nummerierte SQL-Dateien (`001-initial.sql`, `002-metadata-columns.sql`, …). Beim Start wendet der Server alle noch nicht registrierten Migrationen in einer Transaktion an und trägt sie in `schema_migrations` ein. Für eine neue Änderung:
+Das Schema liegt in `server/migrations/` als nummerierte SQL-Dateien (`001-initial.sql`, `002-metadata-columns.sql`, `003-shares.sql`, …). Bei jedem Start – im Container, bei `npm start`, `npm run dev` und `npm run db:migrate` – wendet der Server alle noch nicht registrierten Migrationen automatisch in einer Transaktion an und trägt sie in `schema_migrations` ein. Ein manueller Migrationsschritt ist nicht nötig; `npm run db:stats` zeigt die aktuelle Version. Für eine neue Änderung:
 
 1. Eine neue Datei mit der nächsten Nummer anlegen, zum Beispiel `003-neue-tabelle.sql`. Bestehende Migrationen nie nachträglich ändern.
 2. `npm run db:migrate` lokal ausführen und `npm run db:stats` prüfen.
@@ -167,6 +168,14 @@ Ein Projekt bündelt eine Fragestellung mit den Quellen, die dafür in Frage kom
 Kandidaten sind ausdrücklich Vormerkungen. Sie brauchen keine erfasste Datei und keinen Eintrag im Quellenkatalog. Der Status lässt sich als Idee, Gesucht, Gefunden, Verknüpft oder Verworfen führen. Sobald das Material im Archiv liegt, wird der Kandidat über „Mit vorhandener Quelle verknüpfen“ mit dem Dokument verbunden; die Verknüpfung zeigt Kennung und Titel und öffnet die Quelle direkt. Wird ein Dokument gelöscht, löst sich nur die Verknüpfung – der Kandidat und seine Notizen bleiben erhalten.
 
 Projekte werden mit „Projekt speichern“ gesichert; die Navigation warnt bei ungespeicherten Änderungen. Sie liegen im Archivmanifest und sind damit in Vollbackups enthalten.
+
+### Freigabe-Links
+
+In der Projektakte unter „Teilen“ lassen sich mehrere Links pro Projekt anlegen. Jeder Link hat eine Bezeichnung, ein optionales Passwort, eine Laufzeit (7, 30, 90 Tage oder unbegrenzt) und eigene Einstellungen: Projektnotizen, Notizen der Kandidaten, Archiv/Signatur, verknüpfte Quellen und Download der Originaldateien. Der Link auf `/share/<token>` öffnet eine lesende Ansicht ohne den Zugangscode des Archivs; ist ein Passwort gesetzt, fragt die Seite danach. Widerrufene oder abgelaufene Links werden abgewiesen, das Projekt bleibt unverändert. Freigaben liegen in der Tabelle `shares`; Passwörter werden mit Salt und scrypt gehasht gespeichert. Der Link selbst ist das Geheimnis – wer ihn kennt, sieht die freigegebenen Inhalte.
+
+### Export für die Seminararbeit
+
+Jedes Projekt lässt sich als Word (`docx`), LaTeX (`tex`) und Markdown exportieren. Der Export enthält Projekt-ID, Fragestellung, Notizen, alle Kandidaten mit Kennung, Status, Archiv/Signatur, Verknüpfung und Quellenzitat sowie die verknüpften Quellen. Stabile Kennungen: Dokumente `AF-00001`, Personen `P-00001`, Projekte `PJ-0001`, Kandidaten `PJ-0001/Q1`. Damit lassen sich Quellen und Projektstände in der W-Seminar-Arbeit eindeutig zitieren und wiederfinden. Die Word-Datei ist ein schlichtes DOCX ohne Vorlage; für die Abgabe gegebenenfalls an die Formatvorgaben der Schule anpassen.
 
 ## Grenzen
 

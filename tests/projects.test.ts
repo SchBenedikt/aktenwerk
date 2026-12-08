@@ -11,8 +11,8 @@ const project: Project = {
   id: 'project-1', code: 'PJ-0001', name: 'Herkunft der Familie Müller', question: 'Woher stammt Anna Müller?', note: 'Tauf- und Heiratsregister prüfen',
   createdAt: now, updatedAt: now,
   candidates: [
-    { id: 'candidate-1', title: 'Taufregister Musterstadt 1881', kind: 'Kirchenbuch', repository: 'Pfarrarchiv', reference: 'KB 12', url: '', note: 'Noch nicht digitalisiert', status: 'idea', documentId: '', createdAt: now, updatedAt: now },
-    { id: 'candidate-2', title: 'Heiratsregister 1902', kind: 'Standesamt', repository: 'Stadtarchiv', reference: 'C 4', url: '', note: '', status: 'linked', documentId: 'doc-1', createdAt: now, updatedAt: now },
+    { id: 'candidate-1', code: 'Q1', title: 'Taufregister Musterstadt 1881', kind: 'Kirchenbuch', repository: 'Pfarrarchiv', reference: 'KB 12', url: '', note: 'Noch nicht digitalisiert', status: 'idea', documentId: '', createdAt: now, updatedAt: now },
+    { id: 'candidate-2', code: 'Q2', title: 'Heiratsregister 1902', kind: 'Standesamt', repository: 'Stadtarchiv', reference: 'C 4', url: '', note: '', status: 'linked', documentId: 'doc-1', createdAt: now, updatedAt: now },
   ],
 }
 
@@ -45,6 +45,7 @@ test('legacy projects gain missing fields without losing their question or candi
   assert.equal(normalized.note, '')
   assert.equal(normalized.code, '')
   assert.equal(normalized.candidates[0].kind, 'Sonstiges')
+  assert.equal(normalized.candidates[0].code, 'Q1')
   assert.equal(normalized.candidates[0].status, 'linked')
   assert.equal(normalized.candidates[0].repository, '')
 })

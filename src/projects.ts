@@ -12,6 +12,8 @@ export const CANDIDATE_KINDS = ['Kirchenbuch', 'Standesamt', 'Archiv', 'Literatu
 
 export type SourceCandidate = {
   id: string
+  /** Stabile Kennung innerhalb des Projekts, z. B. Q1 → PJ-0001/Q1. */
+  code: string
   title: string
   kind: string
   repository: string
@@ -42,6 +44,7 @@ export function normalizeCandidate(candidate: SourceCandidate, fallbackDate = st
   const documentId = candidate.documentId || ''
   return {
     id: candidate.id,
+    code: candidate.code || '',
     title: candidate.title || '',
     kind: candidate.kind || 'Sonstiges',
     repository: candidate.repository || '',
@@ -62,7 +65,7 @@ export function normalizeProject(project: Project): Project {
     name: project.name || '',
     question: project.question || '',
     note: project.note || '',
-    candidates: (project.candidates || []).map(candidate => normalizeCandidate(candidate, project.createdAt)),
+    candidates: (project.candidates || []).map((candidate, index) => normalizeCandidate({ ...candidate, code: candidate.code || `Q${index + 1}` }, project.createdAt)),
     createdAt: project.createdAt || stamp(),
     updatedAt: project.updatedAt || project.createdAt || stamp(),
   }
@@ -75,6 +78,15 @@ export function linkCandidate(candidate: SourceCandidate, documentId: string): S
     status: documentId ? (candidate.status === 'excluded' ? 'excluded' : 'linked') : candidate.status === 'linked' ? 'found' : candidate.status,
     updatedAt: stamp(),
   }
+}
+
+export function candidateLabel(project: Project, candidate: SourceCandidate): string {
+  return candidate.code ? `${project.code}/${candidate.code}` : project.code
+}
+
+export function nextCandidateCode(project: Project): string {
+  const used = project.candidates.map(candidate => Number(candidate.code?.match(/(\d+)$/)?.[1] || 0))
+  return `Q${Math.max(0, ...used) + 1}`
 }
 
 export function projectStats(project: Project): { candidates: number; linked: number; open: number; excluded: number } {

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { authPlugin } from './server/auth'
 import { archivePlugin } from './server/api'
 import { htrPlugin } from './server/htr'
+import { sharePlugin } from './server/shares'
 const localTlsDirectory = join(process.cwd(), '.aktenwerk-data', 'https')
 const localTlsKey = join(localTlsDirectory, 'server.key')
 const localTlsCert = join(localTlsDirectory, 'server.crt')
@@ -50,5 +51,6 @@ export default defineConfig({
     devOptions: { enabled: false },
   }),
   archivePlugin(),
+  sharePlugin(),
   htrPlugin(),
 ] })

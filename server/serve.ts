@@ -8,6 +8,7 @@ import { handleArchive, sendJson } from './api'
 import { authMiddleware } from './auth'
 import { dataDirectory } from './db'
 import { ensureEnvironmentImport } from './import'
+import { handleShare } from './shares'
 
 const DIST = path.join(process.cwd(), 'dist')
 
@@ -59,6 +60,7 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: 
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const pathname = (req.url || '/').split('?')[0]
   if (pathname === '/healthz') { sendJson(res, 200, { status: 'ok' }); return }
+  if (await handleShare(req, res)) return
   authMiddleware(req, res, () => {
     void (async () => {
       if (pathname.startsWith('/api/')) {

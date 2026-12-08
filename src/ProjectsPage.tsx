@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowRight, Check, FolderKanban, Link2, Plus, Search, Trash2, Unlink } from 'lucide-react'
+import { ArrowRight, Check, Copy, Download, FolderKanban, Link2, Plus, Search, Share2, Trash2, Unlink } from 'lucide-react'
 import type { ArchiveDocument } from './storage'
 import type { CandidateStatus, Project } from './projects'
-import { CANDIDATE_KINDS, CANDIDATE_STATUS, linkCandidate, normalizeCandidate, normalizeProject, projectStats } from './projects'
+import { CANDIDATE_KINDS, CANDIDATE_STATUS, linkCandidate, nextCandidateCode, normalizeCandidate, normalizeProject, projectStats } from './projects'
 import { newId } from './identity'
+import { createProjectShare, expiryDate, listProjectShares, revokeProjectShare, shareUrl, SHARE_SETTING_LABELS, type ShareSettings, type ShareSummary } from './share'
+import { downloadProjectDocx, downloadProjectLatex, downloadProjectMarkdown } from './projectExport'
 
 type Props = {
   projects: Project[]; docs: ArchiveDocument[]
@@ -29,6 +31,9 @@ export default function ProjectsPage({ projects, docs, createProject, saveProjec
   const [newQuestion, setNewQuestion] = useState('')
   const [candidate, setCandidate] = useState<CandidateForm>(emptyCandidate)
   const [saving, setSaving] = useState(false)
+  const [shares, setShares] = useState<ShareSummary[]>([])
+  const [shareBusy, setShareBusy] = useState(false)
+  const [shareForm, setShareForm] = useState({ label: '', password: '', expiry: '30', settings: { showNotes: true, showCandidateNotes: true, showProvenance: true, showSources: true, allowDownloads: false } as ShareSettings })
   const changed = Boolean(draft && JSON.stringify(draft) !== JSON.stringify(baseline))
 
   useEffect(() => {
@@ -38,6 +43,12 @@ export default function ProjectsPage({ projects, docs, createProject, saveProjec
     setDraft(next); setBaseline(next)
   }, [selectedId, projects])
   useEffect(() => { onDirtyChange(changed || saving); return () => onDirtyChange(false) }, [changed, saving, onDirtyChange])
+  useEffect(() => {
+    if (!selectedId) { setShares([]); return }
+    let active = true
+    listProjectShares(selectedId).then(list => { if (active) setShares(list) }).catch(() => {})
+    return () => { active = false }
+  }, [selectedId])
 
   const totalCandidates = projects.reduce((sum, project) => sum + project.candidates.length, 0)
   const totalLinked = projects.reduce((sum, project) => sum + projectStats(project).linked, 0)
@@ -75,6 +86,29 @@ export default function ProjectsPage({ projects, docs, createProject, saveProjec
     } catch (error) { announce(`Speichern fehlgeschlagen: ${(error as Error).message}`) }
     finally { setSaving(false) }
   }
+  async function addShare() {
+    if (!draft) return
+    setShareBusy(true)
+    try {
+      const created = await createProjectShare({ projectId: draft.id, label: shareForm.label, password: shareForm.password, expiresAt: expiryDate(shareForm.expiry), settings: shareForm.settings })
+      setShares(list => [created, ...list])
+      setShareForm(form => ({ ...form, label: '', password: '' }))
+      announce('Freigabe-Link erstellt. Er nutzt den gespeicherten Projektstand.')
+    } catch (error) { announce(`Freigabe: ${(error as Error).message}`) }
+    finally { setShareBusy(false) }
+  }
+  async function copyShare(id: string) {
+    const url = shareUrl(id)
+    try { await navigator.clipboard.writeText(url); announce('Freigabe-Link kopiert.') }
+    catch { announce(`Freigabe-Link: ${url}`) }
+  }
+  async function revoke(id: string) {
+    if (!window.confirm('Diesen Freigabe-Link widerrufen? Er ist danach sofort ungültig.')) return
+    setShareBusy(true)
+    try { await revokeProjectShare(id); setShares(list => list.map(item => item.id === id ? { ...item, revokedAt: new Date().toISOString() } : item)); announce('Freigabe-Link widerrufen.') }
+    catch (error) { announce(`Widerruf fehlgeschlagen: ${(error as Error).message}`) }
+    finally { setShareBusy(false) }
+  }
   async function remove() {
     if (!draft || !window.confirm(`Projekt „${draft.name}“ mit allen Quellenkandidaten löschen? Die verknüpften Archivquellen bleiben erhalten.`)) return
     setSaving(true)
@@ -89,7 +123,7 @@ export default function ProjectsPage({ projects, docs, createProject, saveProjec
     if (!draft || !candidate.title.trim()) return
     const now = new Date().toISOString()
     patch({ candidates: [...draft.candidates, normalizeCandidate({
-      id: newId(), title: candidate.title.trim(), kind: candidate.kind, repository: candidate.repository, reference: candidate.reference,
+      id: newId(), code: nextCandidateCode(draft), title: candidate.title.trim(), kind: candidate.kind, repository: candidate.repository, reference: candidate.reference,
       url: '', note: '', status: 'idea', documentId: '', createdAt: now, updatedAt: now,
     })] })
     setCandidate({ ...emptyCandidate, kind: candidate.kind })
@@ -138,7 +172,7 @@ export default function ProjectsPage({ projects, docs, createProject, saveProjec
               const doc = docs.find(candidateDoc => candidateDoc.id === item.documentId)
               return <article className="project-candidate" key={item.id}>
                 <div className="project-candidate-head">
-                  <span className="overline">{CANDIDATE_STATUS[item.status]}{doc ? ' · MIT QUELLE VERKNÜPFT' : ' · NOCH NICHT ERFASST'}</span>
+                  <span className="overline">{draft.code}/{item.code} · {CANDIDATE_STATUS[item.status]}{doc ? ' · MIT QUELLE VERKNÜPFT' : ' · NOCH NICHT ERFASST'}</span>
                   <button className="icon-btn danger-quiet" aria-label="Quellenkandidat entfernen" onClick={() => removeCandidate(item.id)}><Trash2 size={15} /></button>
                 </div>
                 <div className="field"><label htmlFor={`candidate-title-${item.id}`}>Bezeichnung</label><input id={`candidate-title-${item.id}`} value={item.title} onChange={event => patchCandidate(item.id, { title: event.target.value })} placeholder="z. B. Taufregister Musterstadt 1881" /></div>
@@ -173,6 +207,25 @@ export default function ProjectsPage({ projects, docs, createProject, saveProjec
           </div>
         </fieldset>
         <div className="research-save"><button className="primary-btn" disabled={saving || !changed || !draft.name.trim()} onClick={save}><Check size={16} /> {saving ? 'Speichere …' : 'Projekt speichern'}</button><span role="status">{saving ? 'Speichervorgang läuft.' : changed ? 'Ungespeicherte Änderungen' : 'Im Archiv gespeichert'}</span></div>
+        <div className="project-export"><span className="overline">EXPORT FÜR DIE SEMINARARBEIT</span><div><button className="secondary-btn" onClick={() => downloadProjectMarkdown(draft, docs)}>Markdown</button><button className="secondary-btn" onClick={() => downloadProjectLatex(draft, docs)}>LaTeX</button><button className="secondary-btn" onClick={() => void downloadProjectDocx(draft, docs)}><Download size={15} /> Word</button></div></div>
+        <section className="share-panel" aria-label="Freigabe-Links">
+          <div className="share-panel-head"><div><span className="overline">TEILEN</span><h3>Freigabe-Links</h3></div><Share2 size={18} /></div>
+          <p className="share-hint">Links zeigen den <strong>gespeicherten</strong> Stand des Projekts ohne den Zugangscode des Archivs. Einstellungen und Passwort gelten pro Link.</p>
+          <div className="share-form">
+            <div className="field-row"><div className="field"><label htmlFor="share-label">Bezeichnung</label><input id="share-label" value={shareForm.label} onChange={event => setShareForm({ ...shareForm, label: event.target.value })} placeholder="z. B. Seminararbeit" /></div><div className="field"><label htmlFor="share-expiry">Gültig</label><select id="share-expiry" value={shareForm.expiry} onChange={event => setShareForm({ ...shareForm, expiry: event.target.value })}><option value="7">7 Tage</option><option value="30">30 Tage</option><option value="90">90 Tage</option><option value="never">Unbegrenzt</option></select></div></div>
+            <div className="field"><label htmlFor="share-password">Passwort (optional)</label><input id="share-password" type="password" autoComplete="new-password" value={shareForm.password} onChange={event => setShareForm({ ...shareForm, password: event.target.value })} placeholder="Ohne Passwort reicht der Link" /></div>
+            <div className="share-toggles">{SHARE_SETTING_LABELS.map(item => <label key={item.key} className="share-toggle"><input type="checkbox" checked={shareForm.settings[item.key]} onChange={event => setShareForm({ ...shareForm, settings: { ...shareForm.settings, [item.key]: event.target.checked } })} /><span><strong>{item.label}</strong><small>{item.hint}</small></span></label>)}</div>
+            <button className="secondary-btn" disabled={shareBusy} onClick={addShare}><Link2 size={15} /> Link erstellen</button>
+          </div>
+          <div className="share-list">
+            {shares.map(share => <article key={share.id} className={share.revokedAt ? 'revoked' : ''}>
+              <div className="share-list-head"><strong>{share.label}</strong><span>{share.revokedAt ? 'Widerrufen' : share.expiresAt ? `bis ${new Date(share.expiresAt).toLocaleDateString('de-DE')}` : 'unbegrenzt'}{share.passwordProtected ? ' · Passwort' : ' · ohne Passwort'}</span></div>
+              <div className="share-link-row"><input readOnly aria-label={`Link ${share.label}`} value={shareUrl(share.id)} onFocus={event => event.currentTarget.select()} /><button className="icon-btn" aria-label="Link kopieren" onClick={() => void copyShare(share.id)}><Copy size={15} /></button>{!share.revokedAt && <button className="text-link" disabled={shareBusy} onClick={() => void revoke(share.id)}>Widerrufen</button>}</div>
+              <div className="share-badges">{SHARE_SETTING_LABELS.filter(item => share.settings[item.key]).map(item => <span key={item.key}>{item.label}</span>)}{!SHARE_SETTING_LABELS.some(item => share.settings[item.key]) && <span>Nur Projekt und Kandidaten</span>}</div>
+            </article>)}
+            {!shares.length && <p className="soft-copy">Noch kein Freigabe-Link für dieses Projekt.</p>}
+          </div>
+        </section>
       </section> : <section className="panel research-empty"><FolderKanban size={30} /><h2>Ein Projekt auswählen</h2><p>Jedes Projekt bündelt eine Fragestellung und die Quellen, die du dafür prüfen willst. Vormerkungen brauchen noch keine Dateien.</p><ol className="method-sequence"><li>Fragestellung festhalten</li><li>Mögliche Quellen als Kandidaten sammeln</li><li>Vorhandenes Material mit Kandidaten verknüpfen</li><li>Erfasste Quellen in der Forschungsakte auswerten</li></ol></section>}
     </div>
   </div>

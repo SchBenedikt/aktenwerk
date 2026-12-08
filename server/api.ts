@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
 import { deleteFile, putSnapshot, readFile, readSnapshot, resetArchive, saveBackup, schemaVersion, stats, writeFile, type ArchiveManifest } from './db'
 import { ensureEnvironmentImport, importFromWebDav, webdavImportConfigured } from './import'
+import { createShare, listShares, revokeShare } from './shares'
 import { rejectOrigin } from './origin'
 
 const MAX_JSON_BYTES = 25 * 1024 * 1024
@@ -139,6 +140,25 @@ async function route(req: IncomingMessage, res: ServerResponse, pathname: string
     await resetArchive()
     sendJson(res, 200, { reset: true })
     return
+  }
+  if (pathname === '/api/archive/shares') {
+    if (req.method === 'GET') { sendJson(res, 200, { shares: await listShares(url.searchParams.get('project') || undefined) }); return }
+    if (req.method === 'POST') {
+      const input = JSON.parse((await readBody(req, MAX_JSON_BYTES)).toString('utf8')) as Record<string, unknown>
+      const projectId = String(input.projectId || '')
+      const snapshot = await readSnapshot()
+      if (!snapshot.manifest.projects.some(project => project.id === projectId)) throw new Error('Projekt im Archiv nicht gefunden.')
+      const share = await createShare({
+        projectId,
+        label: typeof input.label === 'string' ? input.label : undefined,
+        password: typeof input.password === 'string' ? input.password : undefined,
+        expiresAt: typeof input.expiresAt === 'string' && input.expiresAt ? input.expiresAt : null,
+        settings: input.settings && typeof input.settings === 'object' ? input.settings as Record<string, boolean> : undefined,
+      })
+      sendJson(res, 200, { share })
+      return
+    }
+    if (req.method === 'DELETE') { await revokeShare(String(url.searchParams.get('id') || '')); sendJson(res, 200, { revoked: true }); return }
   }
   if (pathname === '/api/archive/import/webdav' && req.method === 'POST') {
     const input = JSON.parse((await readBody(req, MAX_JSON_BYTES)).toString('utf8')) as Record<string, unknown>

@@ -442,9 +442,9 @@ export async function remoteSaveProject(value: Project): Promise<void> {
   if (!value.name.trim()) throw new Error('Das Projekt braucht einen Namen.')
   if (!manifest.projects.some(project => project.id === value.id)) throw new Error('Projekt im Archiv nicht gefunden.')
   const documentIds = new Set(manifest.documents.map(doc => doc.id))
-  const candidates = (value.candidates || []).filter(candidate => candidate.title.trim() || candidate.documentId).map((candidate): SourceCandidate => {
+  const candidates = (value.candidates || []).filter(candidate => candidate.title.trim() || candidate.documentId).map((candidate, index): SourceCandidate => {
     const documentId = documentIds.has(candidate.documentId) ? candidate.documentId : ''
-    return { ...normalizeCandidate(candidate), documentId, status: documentId ? (candidate.status === 'excluded' ? 'excluded' : 'linked') : candidate.status === 'linked' ? 'found' : candidate.status }
+    return { ...normalizeCandidate({ ...candidate, code: candidate.code || `Q${index + 1}` }), documentId, status: documentId ? (candidate.status === 'excluded' ? 'excluded' : 'linked') : candidate.status === 'linked' ? 'found' : candidate.status }
   })
   const project = normalizeProject({ ...value, name: value.name.trim(), candidates, updatedAt: new Date().toISOString() })
   manifest.projects = manifest.projects.map(item => item.id === project.id ? project : item)

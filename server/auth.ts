@@ -170,6 +170,9 @@ export function authMiddleware(req: IncomingMessage, res: ServerResponse, next: 
     return
   }
   if (sessionValid(sessionCookie(req))) { next(); return }
+  // Freigabe-Links sind bewusst ohne den Archiv-Zugangscode erreichbar. Der
+  // Link selbst ist das Geheimnis; die API prüft Ablauf, Widerruf und Passwort.
+  if (pathname === '/share' || pathname.startsWith('/share/') || pathname.startsWith('/api/share/')) { next(); return }
   const method = req.method || 'GET'
   if ((method === 'GET' || method === 'HEAD') && OPEN_ASSETS.has(pathname)) { next(); return }
   const accept = String(req.headers.accept || '')

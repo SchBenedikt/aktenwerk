@@ -29,7 +29,7 @@ const relation = { id: 'relation-1', fromId: 'person-1', toId: 'person-1', type:
 const task = { id: 'task-1', title: 'Wer war Anna?', question: '', status: 'open', priority: 'normal', personIds: ['person-1'], documentIds: ['doc-1'], nextStep: '', finding: '', sourceAssessments: [], createdAt: now, updatedAt: now }
 const project = {
   id: 'project-1', code: 'PJ-0001', name: 'Herkunft der Familie', question: 'Woher stammt Anna?', note: '', createdAt: now, updatedAt: now,
-  candidates: [{ id: 'candidate-1', title: 'Taufregister 1881', kind: 'Kirchenbuch', repository: 'Pfarrarchiv', reference: 'KB 12', url: '', note: 'Noch nicht erfasst', status: 'idea', documentId: '', createdAt: now, updatedAt: now }],
+  candidates: [{ id: 'candidate-1', code: 'Q1', title: 'Taufregister 1881', kind: 'Kirchenbuch', repository: 'Pfarrarchiv', reference: 'KB 12', url: '', note: 'Noch nicht erfasst', status: 'idea', documentId: '', createdAt: now, updatedAt: now }],
 }
 
 function splitArchive() {
@@ -82,7 +82,7 @@ test('lokale Datenbank speichert Archiv, Dateien, Backups und importiert WebDAV 
     const status = await (await fetch(`${base}/api/archive/status`)).json() as { mode: string; connected: boolean; database: { schemaVersion: number } }
     assert.equal(status.connected, true)
     assert.equal(status.mode, 'local')
-    assert.equal(status.database.schemaVersion, 2)
+    assert.equal(status.database.schemaVersion, 3)
 
     const snapshot = await (await fetch(`${base}/api/archive/snapshot`)).json() as { manifest: { format: string; documents: unknown[] }; etag: string }
     assert.equal(snapshot.manifest.format, 'aktenwerk-webdav')
@@ -100,6 +100,11 @@ test('lokale Datenbank speichert Archiv, Dateien, Backups und importiert WebDAV 
     assert.equal(afterSave.database.projects, 1)
     const storedProject = await (await fetch(`${base}/api/archive/snapshot`)).json() as { manifest: { projects: Array<{ candidates: Array<{ title: string }> }> } }
     assert.equal(storedProject.manifest.projects[0].candidates[0].title, 'Taufregister 1881')
+    const createdShare = await (await fetch(`${base}/api/archive/shares`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectId: 'project-1', label: 'Seminar', password: 'geheim', settings: { showSources: true } }) })).json() as { share: { id: string; passwordProtected: boolean } }
+    assert.equal(createdShare.share.passwordProtected, true)
+    const shares = await (await fetch(`${base}/api/archive/shares?project=project-1`)).json() as { shares: Array<{ id: string; label: string }> }
+    assert.equal(shares.shares[0].label, 'Seminar')
+    await fetch(`${base}/api/archive/shares?id=${createdShare.share.id}`, { method: 'DELETE' })
 
     const zip = new JSZip()
     zip.file('manifest.json', JSON.stringify({ format: 'aktenwerk', version: 3 }))
@@ -129,7 +134,7 @@ test('lokale Datenbank speichert Archiv, Dateien, Backups und importiert WebDAV 
     assert.equal(await (await fetch(`${base}/api/archive/pdf?doc=doc-1`)).text(), '%PDF')
 
     const database = new DatabaseSync(path.join(dataDirectory, 'archive.sqlite'))
-    assert.equal((database.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get() as { count: number }).count, 2)
+    assert.equal((database.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get() as { count: number }).count, 3)
     assert.equal((database.prepare('SELECT COUNT(*) AS count FROM import_runs').get() as { count: number }).count, 1)
     database.close()
     const backupsOnDisk = (await readdir(dataDirectory)).filter(name => name.startsWith('archive.sqlite.pre-webdav-import-'))
