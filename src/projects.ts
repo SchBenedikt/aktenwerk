@@ -27,12 +27,21 @@ export type SourceCandidate = {
   updatedAt: string
 }
 
+export type ProjectNote = {
+  id: string
+  text: string
+  /** Nur freigegebene Notizzettel erscheinen in Share-Links. */
+  shared: boolean
+  createdAt: string
+  updatedAt: string
+}
+
 export type Project = {
   id: string
   code: string
   name: string
   question: string
-  note: string
+  notes: ProjectNote[]
   candidates: SourceCandidate[]
   createdAt: string
   updatedAt: string
@@ -58,16 +67,31 @@ export function normalizeCandidate(candidate: SourceCandidate, fallbackDate = st
   }
 }
 
-export function normalizeProject(project: Project): Project {
+export function normalizeNote(note: ProjectNote, fallbackDate = stamp()): ProjectNote {
   return {
-    ...project,
+    id: note.id,
+    text: note.text || '',
+    shared: note.shared !== false,
+    createdAt: note.createdAt || fallbackDate,
+    updatedAt: note.updatedAt || note.createdAt || fallbackDate,
+  }
+}
+
+export function normalizeProject(project: Project): Project {
+  const created = project.createdAt || stamp()
+  const legacyNote = (project as { note?: string }).note?.trim() || ''
+  let notes = (project.notes || []).map(note => normalizeNote(note, created))
+  if (!notes.length && legacyNote) notes = [{ id: `note-${project.id}`, text: legacyNote, shared: true, createdAt: created, updatedAt: project.updatedAt || created }]
+  const { note: _legacyNote, ...rest } = project as Project & { note?: string }
+  return {
+    ...rest,
     code: project.code || '',
     name: project.name || '',
     question: project.question || '',
-    note: project.note || '',
-    candidates: (project.candidates || []).map((candidate, index) => normalizeCandidate({ ...candidate, code: candidate.code || `Q${index + 1}` }, project.createdAt)),
-    createdAt: project.createdAt || stamp(),
-    updatedAt: project.updatedAt || project.createdAt || stamp(),
+    notes,
+    candidates: (project.candidates || []).map((candidate, index) => normalizeCandidate({ ...candidate, code: candidate.code || `Q${index + 1}` }, created)),
+    createdAt: created,
+    updatedAt: project.updatedAt || created,
   }
 }
 

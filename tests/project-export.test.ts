@@ -13,7 +13,8 @@ const document: ArchiveDocument = {
   assets: [], createdAt: now, updatedAt: now,
 }
 const project: Project = {
-  id: 'project-1', code: 'PJ-0001', name: 'Müller & Söhne', question: 'Woher stammt Anna Müller?', note: 'Tauf- und Heiratsregister prüfen',
+  id: 'project-1', code: 'PJ-0001', name: 'Müller & Söhne', question: 'Woher stammt Anna Müller?',
+  notes: [{ id: 'n1', text: 'Tauf- und Heiratsregister prüfen', shared: true, createdAt: now, updatedAt: now }],
   createdAt: now, updatedAt: now,
   candidates: [
     { id: 'c1', code: 'Q1', title: 'Taufregister 1881', kind: 'Kirchenbuch', repository: 'Pfarrarchiv', reference: 'KB 12', url: '', note: 'Noch nicht digitalisiert', status: 'linked', documentId: 'doc-1', createdAt: now, updatedAt: now },
@@ -29,6 +30,8 @@ test('markdown export names the project ID, every candidate ID and the linked ci
   assert.match(markdown, /AF-00001 · Taufregister 1881/)
   assert.match(markdown, /Pfarrarchiv, KB 12, Bl\. 8r\./)
   assert.match(markdown, /Noch nicht digitalisiert/)
+  assert.match(markdown, /Tauf- und Heiratsregister prüfen/)
+  assert.match(markdown, /Notizzettel 1 · geteilt/)
 })
 
 test('latex export escapes seminar metadata and keeps stable identifiers', () => {

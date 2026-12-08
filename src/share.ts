@@ -31,6 +31,14 @@ export type SharedCandidate = {
   documentId: string
 }
 
+export type SharedNote = {
+  id: string
+  text: string
+  shared: boolean
+  createdAt: string
+  updatedAt: string
+}
+
 export type SharedSource = {
   id: string
   code: string
@@ -54,7 +62,7 @@ export type SharedSource = {
 export type ShareView = {
   share: { label: string; createdAt: string; expiresAt: string | null }
   settings: ShareSettings
-  project: { code: string; name: string; question: string; note: string; createdAt: string; updatedAt: string; candidates: SharedCandidate[] }
+  project: { code: string; name: string; question: string; notes: SharedNote[]; createdAt: string; updatedAt: string; candidates: SharedCandidate[] }
   sources: SharedSource[]
   downloadKey?: string
 }

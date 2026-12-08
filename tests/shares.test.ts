@@ -11,7 +11,11 @@ const dataDirectory = await mkdtemp(path.join(tmpdir(), 'aktenwerk-share-'))
 process.env.AKTENWERK_DATA_DIR = dataDirectory
 
 const project = {
-  id: 'project-1', code: 'PJ-0001', name: 'Herkunft der Familie Müller', question: 'Woher stammt Anna?', note: 'Tauf- und Heiratsregister prüfen',
+  id: 'project-1', code: 'PJ-0001', name: 'Herkunft der Familie Müller', question: 'Woher stammt Anna?',
+  notes: [
+    { id: 'note-1', text: 'Tauf- und Heiratsregister prüfen', shared: true, createdAt: now, updatedAt: now },
+    { id: 'note-2', text: 'Interner Hinweis', shared: false, createdAt: now, updatedAt: now },
+  ],
   createdAt: now, updatedAt: now,
   candidates: [
     { id: 'candidate-1', code: 'Q1', title: 'Taufregister 1881', kind: 'Kirchenbuch', repository: 'Pfarrarchiv', reference: 'KB 12', url: 'https://example.org/kb12', note: 'Noch nicht digitalisiert', status: 'linked', documentId: 'doc-1', createdAt: now, updatedAt: now },
@@ -39,7 +43,7 @@ test('share links apply password, settings, expiry and revocation to project dat
     const view = await readSharedProject(share.id, 'geheim')
     assert.equal(view.project.code, 'PJ-0001')
     assert.equal(view.project.question, 'Woher stammt Anna?')
-    assert.equal(view.project.note, '')
+    assert.equal(view.project.notes.length, 0)
     assert.equal(view.project.candidates[0].code, 'PJ-0001/Q1')
     assert.equal(view.project.candidates[0].repository, undefined)
     assert.equal(view.project.candidates[0].note, undefined)
@@ -50,6 +54,7 @@ test('share links apply password, settings, expiry and revocation to project dat
     const open = await createShare({ projectId: 'project-1', settings: { allowDownloads: true } })
     const withFiles = await readSharedProject(open.id, '')
     assert.ok(withFiles.downloadKey)
+    assert.deepEqual(withFiles.project.notes.map(note => note.text), ['Tauf- und Heiratsregister prüfen'])
     assert.equal(withFiles.sources[0].assets?.[0].name, 'scan.pdf')
 
     const expired = await createShare({ projectId: 'project-1', expiresAt: '2020-01-01T00:00:00.000Z' })

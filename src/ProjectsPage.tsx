@@ -30,6 +30,7 @@ export default function ProjectsPage({ projects, docs, createProject, saveProjec
   const [newName, setNewName] = useState('')
   const [newQuestion, setNewQuestion] = useState('')
   const [candidate, setCandidate] = useState<CandidateForm>(emptyCandidate)
+  const [customKinds, setCustomKinds] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
   const [shares, setShares] = useState<ShareSummary[]>([])
   const [shareBusy, setShareBusy] = useState(false)
@@ -50,11 +51,24 @@ export default function ProjectsPage({ projects, docs, createProject, saveProjec
     return () => { active = false }
   }, [selectedId])
 
+  const candidateKinds = useMemo(() => Array.from(new Set([...CANDIDATE_KINDS, ...customKinds, ...(draft?.candidates.map(item => item.kind).filter(Boolean) || [])])), [customKinds, draft?.candidates])
   const totalCandidates = projects.reduce((sum, project) => sum + project.candidates.length, 0)
   const totalLinked = projects.reduce((sum, project) => sum + projectStats(project).linked, 0)
   const visible = useMemo(() => projects.filter(project => [project.code, project.name, project.question].join(' ').toLocaleLowerCase('de').includes(query.trim().toLocaleLowerCase('de'))), [projects, query])
 
   const patch = (value: Partial<Project>) => setDraft(current => current ? { ...current, ...value } : current)
+  const patchNote = (id: string, value: Partial<Project['notes'][number]>) => setDraft(current => current ? {
+    ...current,
+    notes: current.notes.map(note => note.id === id ? { ...note, ...value, updatedAt: new Date().toISOString() } : note),
+  } : current)
+  function pickCandidateKind(value: string, apply: (kind: string) => void) {
+    if (value !== '__new') { apply(value); return }
+    const name = window.prompt('Neue Quellenart')?.trim()
+    if (!name) return
+    const existing = candidateKinds.find(kind => kind.toLocaleLowerCase('de') === name.toLocaleLowerCase('de'))
+    if (!existing) setCustomKinds(list => [...list, name])
+    apply(existing || name)
+  }
   const patchCandidate = (id: string, value: Partial<Project['candidates'][number]>) => setDraft(current => current ? {
     ...current,
     candidates: current.candidates.map(item => item.id === id ? normalizeCandidate({ ...item, ...value, updatedAt: new Date().toISOString() }) : item),
@@ -119,6 +133,15 @@ export default function ProjectsPage({ projects, docs, createProject, saveProjec
     } catch (error) { announce((error as Error).message) }
     finally { setSaving(false) }
   }
+  function addNote() {
+    if (!draft) return
+    const now = new Date().toISOString()
+    patch({ notes: [...draft.notes, { id: newId(), text: '', shared: true, createdAt: now, updatedAt: now }] })
+  }
+  function removeNote(id: string) {
+    if (!draft) return
+    patch({ notes: draft.notes.filter(note => note.id !== id) })
+  }
   function addCandidate() {
     if (!draft || !candidate.title.trim()) return
     const now = new Date().toISOString()
@@ -164,7 +187,15 @@ export default function ProjectsPage({ projects, docs, createProject, saveProjec
           <div className="section-intro"><h3>Fragestellung</h3><p>Halte die Frage fest, auf die der gesammelte Bestand später antworten soll. Quellenkandidaten dürfen hier zunächst reine Ideen sein.</p></div>
           <div className="field"><label htmlFor="project-name">Projektname</label><input id="project-name" value={draft.name} onChange={event => patch({ name: event.target.value })} /></div>
           <div className="field"><label htmlFor="project-question">Fragestellung</label><textarea id="project-question" rows={4} value={draft.question} onChange={event => patch({ question: event.target.value })} placeholder="Welche konkrete Frage soll dieses Projekt beantworten?" /></div>
-          <div className="field"><label htmlFor="project-note">Notizen zum Vorgehen</label><textarea id="project-note" rows={3} value={draft.note} onChange={event => patch({ note: event.target.value })} placeholder="Zeitraum, Orte, Bestände, die du durchsuchen willst" /></div>
+          <div className="project-notes">
+            <div className="section-intro"><h3>Notizzettel</h3><p>Mehrere Notizen pro Projekt. Nur Zettel mit „In Freigaben zeigen“ erscheinen in geteilten Links.</p></div>
+            {draft.notes.map((note, index) => <article className="project-note" key={note.id}>
+              <div className="project-note-head"><span className="overline">NOTIZ {index + 1}</span><div><label className="project-note-share"><input type="checkbox" checked={note.shared} onChange={event => patchNote(note.id, { shared: event.target.checked })} /> In Freigaben zeigen</label><button className="icon-btn danger-quiet" aria-label="Notiz löschen" onClick={() => removeNote(note.id)}><Trash2 size={14} /></button></div></div>
+              <textarea rows={3} aria-label={`Notiz ${index + 1}`} value={note.text} onChange={event => patchNote(note.id, { text: event.target.value })} placeholder="Zeitraum, Orte, Bestände, offene Fragen …" />
+            </article>)}
+            {!draft.notes.length && <p className="soft-copy">Noch keine Notizzettel. Lege einen an, um Beobachtungen und offene Punkte festzuhalten.</p>}
+            <button className="secondary-btn" onClick={addNote}><Plus size={15} /> Notizzettel hinzufügen</button>
+          </div>
 
           <div className="project-candidates">
             <div className="section-intro"><h3>Mögliche Quellen</h3><p>Diese Einträge sind Vormerkungen. Sie müssen noch nicht erfasst oder hochgeladen sein und lassen sich jederzeit mit einem vorhandenen Archivdokument verknüpfen.</p></div>
@@ -177,7 +208,7 @@ export default function ProjectsPage({ projects, docs, createProject, saveProjec
                 </div>
                 <div className="field"><label htmlFor={`candidate-title-${item.id}`}>Bezeichnung</label><input id={`candidate-title-${item.id}`} value={item.title} onChange={event => patchCandidate(item.id, { title: event.target.value })} placeholder="z. B. Taufregister Musterstadt 1881" /></div>
                 <div className="field-row">
-                  <div className="field"><label htmlFor={`candidate-kind-${item.id}`}>Art</label><select id={`candidate-kind-${item.id}`} value={item.kind} onChange={event => patchCandidate(item.id, { kind: event.target.value })}>{CANDIDATE_KINDS.map(kind => <option key={kind} value={kind}>{kind}</option>)}</select></div>
+                  <div className="field"><label htmlFor={`candidate-kind-${item.id}`}>Art</label><select id={`candidate-kind-${item.id}`} value={item.kind} onChange={event => pickCandidateKind(event.target.value, kind => patchCandidate(item.id, { kind }))}>{candidateKinds.map(kind => <option key={kind} value={kind}>{kind}</option>)}<option value="__new">＋ Neue Quellenart …</option></select></div>
                   <div className="field"><label htmlFor={`candidate-status-${item.id}`}>Status</label><select id={`candidate-status-${item.id}`} value={item.status} onChange={event => patchCandidate(item.id, { status: event.target.value as CandidateStatus })}>{statuses.map(status => <option key={status} value={status}>{CANDIDATE_STATUS[status]}</option>)}</select></div>
                 </div>
                 <div className="field-row">
@@ -196,7 +227,7 @@ export default function ProjectsPage({ projects, docs, createProject, saveProjec
               <h3>Quellenkandidat vormerken</h3>
               <div className="field"><label htmlFor="candidate-new-title">Bezeichnung</label><input id="candidate-new-title" value={candidate.title} onChange={event => setCandidate({ ...candidate, title: event.target.value })} placeholder="z. B. Heiratsregister 1902" /></div>
               <div className="field-row">
-                <div className="field"><label htmlFor="candidate-new-kind">Art</label><select id="candidate-new-kind" value={candidate.kind} onChange={event => setCandidate({ ...candidate, kind: event.target.value })}>{CANDIDATE_KINDS.map(kind => <option key={kind} value={kind}>{kind}</option>)}</select></div>
+                <div className="field"><label htmlFor="candidate-new-kind">Art</label><select id="candidate-new-kind" value={candidate.kind} onChange={event => pickCandidateKind(event.target.value, kind => setCandidate({ ...candidate, kind }))}>{candidateKinds.map(kind => <option key={kind} value={kind}>{kind}</option>)}<option value="__new">＋ Neue Quellenart …</option></select></div>
                 <div className="field"><label htmlFor="candidate-new-repository">Archiv / Aufbewahrung</label><input id="candidate-new-repository" value={candidate.repository} onChange={event => setCandidate({ ...candidate, repository: event.target.value })} /></div>
               </div>
               <div className="field-row">

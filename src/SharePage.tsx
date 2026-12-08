@@ -23,8 +23,8 @@ export default function SharePage({ token }: { token: string }) {
       const shared = await openSharedProject(token, value)
       setView(shared); setPhase('open'); setError('')
     } catch (failure) {
-      const reason = failure as Error & { passwordRequired?: boolean }
-      if (reason.passwordRequired) { setPhase('password'); setError(value ? reason.message : '') }
+      const reason = failure as Error & { passwordRequired?: boolean; status?: number }
+      if (reason.passwordRequired || reason.status === 401) { setPhase('password'); setError(value ? reason.message : '') }
       else { setError(reason.message); setPhase('error') }
     }
   }
@@ -38,7 +38,7 @@ export default function SharePage({ token }: { token: string }) {
   }
 
   if (phase === 'loading') return <div className="share-page"><div className="share-loading"><LoaderCircle className="spin" size={24} /> Freigabe wird geladen …</div></div>
-  if (phase === 'error') return <div className="share-page"><div className="share-card share-centered"><Archive size={30} /><h1>Freigabe nicht verfügbar</h1><p>{error || 'Dieser Link ist ungültig.'}</p></div></div>
+  if (phase === 'error') return <div className="share-page"><div className="share-card share-centered"><Archive size={30} /><h1>Freigabe nicht verfügbar</h1><p>{error || 'Dieser Link ist ungültig.'}</p><button className="secondary-btn" onClick={() => { setPhase('loading'); void load('') }}>Erneut versuchen</button></div></div>
   if (phase === 'password' || !view) return <div className="share-page">
     <div className="share-card share-centered">
       <Lock size={28} />
@@ -54,7 +54,10 @@ export default function SharePage({ token }: { token: string }) {
     </div>
   </div>
 
-  const { project, sources, settings } = view
+  const { project, settings } = view
+  const sources = view.sources || []
+  const notes = (project.notes || []).filter(note => note.shared && note.text.trim())
+  const candidates = project.candidates || []
   const linkedSource = (documentId: string) => sources.find(source => source.id === documentId)
   return <div className="share-page">
     <header className="share-header">
@@ -67,12 +70,12 @@ export default function SharePage({ token }: { token: string }) {
         <h1>{project.name}</h1>
         <p className="share-meta">Geteilt als „{view.share.label}“ · Stand {formatDate(project.updatedAt)}{view.share.expiresAt ? ` · Link gültig bis ${formatDate(view.share.expiresAt)}` : ''}</p>
         <div className="share-question"><span className="overline">FRAGESTELLUNG</span><p>{project.question || 'Noch keine Fragestellung hinterlegt.'}</p></div>
-        {settings.showNotes && project.note && <div className="share-note"><span className="overline">VORGEHEN</span><p>{project.note}</p></div>}
+        {settings.showNotes && notes.length > 0 && <div className="share-note"><span className="overline">NOTIZEN</span>{notes.map(note => <p key={note.id}>{note.text}</p>)}</div>}
       </section>
 
       <section className="share-card">
-        <div className="share-section-head"><span className="overline">MÖGLICHE QUELLEN</span><small>{project.candidates.length} Kandidaten</small></div>
-        {project.candidates.length ? <div className="share-candidates">{project.candidates.map(candidate => {
+        <div className="share-section-head"><span className="overline">MÖGLICHE QUELLEN</span><small>{candidates.length} Kandidaten</small></div>
+        {candidates.length ? <div className="share-candidates">{candidates.map(candidate => {
           const source = enabled(settings.showSources) && candidate.documentId ? linkedSource(candidate.documentId) : undefined
           return <article className="share-candidate" key={candidate.code}>
             <div className="share-candidate-head"><strong>{candidate.code}</strong><span className={`share-status share-status-${candidate.status}`}>{CANDIDATE_STATUS[candidate.status]}</span></div>

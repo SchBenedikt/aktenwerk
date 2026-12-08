@@ -431,7 +431,7 @@ export async function remoteCreateProject(name: string, question = ''): Promise<
   const used = manifest.projects.map(project => Number(project.code.match(/(\d+)$/)?.[1] || 0))
   const number = Math.max(manifest.projectSequence || 0, ...used, 0) + 1
   const now = new Date().toISOString()
-  const project: Project = { id: newId(), code: `PJ-${String(number).padStart(4, '0')}`, name: name.trim(), question: question.trim(), note: '', candidates: [], createdAt: now, updatedAt: now }
+  const project: Project = { id: newId(), code: `PJ-${String(number).padStart(4, '0')}`, name: name.trim(), question: question.trim(), notes: [], candidates: [], createdAt: now, updatedAt: now }
   manifest.projects.push(project)
   manifest.projectSequence = number
   await putSnapshot(manifest, etag)

@@ -185,8 +185,9 @@ async function shareRow(id: string): Promise<ShareRow | null> {
 type ServerCandidate = {
   id: string; code: string; title: string; kind: string; repository: string; reference: string; url: string; note: string; status: string; documentId: string
 }
+type ServerNote = { id: string; text: string; shared: boolean; createdAt: string; updatedAt: string }
 type ServerProject = {
-  id: string; code: string; name: string; question: string; note: string; createdAt: string; updatedAt: string; candidates: ServerCandidate[]
+  id: string; code: string; name: string; question: string; notes: ServerNote[]; createdAt: string; updatedAt: string; candidates: ServerCandidate[]
 }
 
 // Das Laufzeitimage enthält bewusst kein Frontend-Quellverzeichnis. Die
@@ -194,12 +195,21 @@ type ServerProject = {
 function normalizeProject(value: Record<string, unknown> | undefined): ServerProject {
   const project = (value || {}) as Record<string, unknown>
   const candidates = Array.isArray(project.candidates) ? project.candidates as Array<Record<string, unknown>> : []
+  const createdAt = String(project.createdAt || '')
+  const legacyNote = String(project.note || '').trim()
+  const notes = Array.isArray(project.notes) ? (project.notes as Array<Record<string, unknown>>).map((note, index) => ({
+    id: String(note.id || `note-${index + 1}`),
+    text: String(note.text || ''),
+    shared: note.shared !== false,
+    createdAt: String(note.createdAt || createdAt),
+    updatedAt: String(note.updatedAt || note.createdAt || createdAt),
+  })) : []
   return {
     id: String(project.id || ''),
     code: String(project.code || ''),
     name: String(project.name || ''),
     question: String(project.question || ''),
-    note: String(project.note || ''),
+    notes: notes.length ? notes : legacyNote ? [{ id: 'legacy-note', text: legacyNote, shared: true, createdAt, updatedAt: String(project.updatedAt || createdAt) }] : [],
     createdAt: String(project.createdAt || ''),
     updatedAt: String(project.updatedAt || ''),
     candidates: candidates.map((candidate, index) => ({
@@ -286,7 +296,7 @@ async function viewOf(access: ShareAccess): Promise<ShareView> {
     settings,
     project: {
       code: project.code, name: project.name, question: project.question,
-      note: settings.showNotes ? project.note : '',
+      notes: settings.showNotes ? project.notes.filter(note => note.shared && note.text.trim()) : [],
       createdAt: project.createdAt, updatedAt: project.updatedAt,
       candidates,
     },

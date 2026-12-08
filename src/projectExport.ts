@@ -23,7 +23,13 @@ function header(project: Project): string[] {
 export function projectMarkdown(project: Project, docs: ArchiveDocument[]): string {
   const lines: string[] = [`# ${project.name || 'Ohne Titel'}`, '', ...header(project).map(line => `${line}  `), '']
   lines.push('## Fragestellung', '', project.question || 'Noch offen.', '')
-  if (project.note.trim()) lines.push('## Vorgehen und Notizen', '', project.note, '')
+  const notes = project.notes.filter(note => note.text.trim())
+  if (notes.length) {
+    lines.push('## Notizen', '')
+    for (const [index, note] of notes.entries()) {
+      lines.push(`### Notizzettel ${index + 1}${note.shared ? ' · geteilt' : ' · nicht geteilt'}`, '', note.text, '')
+    }
+  }
   lines.push('## Quellenkandidaten', '')
   if (!project.candidates.length) lines.push('Noch keine Quellen vorgemerkt.', '')
   for (const { candidate, label, doc } of entries(project, docs)) {
@@ -71,7 +77,11 @@ export function projectLatex(project: Project, docs: ArchiveDocument[]): string 
     tex(project.question || 'Noch offen.'),
     '',
   ]
-  if (project.note.trim()) out.push('\\section*{Vorgehen und Notizen}', tex(project.note), '')
+  const notes = project.notes.filter(note => note.text.trim())
+  if (notes.length) {
+    out.push('\\section*{Notizen}')
+    for (const [index, note] of notes.entries()) out.push(`\\subsection*{Notizzettel ${index + 1}${note.shared ? ' (geteilt)' : ' (nicht geteilt)'}}`, tex(note.text), '')
+  }
   out.push('\\section*{Quellenkandidaten}')
   if (!project.candidates.length) out.push('Noch keine Quellen vorgemerkt.')
   for (const { candidate, label, doc } of entries(project, docs)) {
@@ -120,7 +130,14 @@ export async function buildProjectDocx(project: Project, docs: ArchiveDocument[]
   body.push(paragraph([{ text: `Projekt-ID: ${project.code || '—'} · Stand ${project.updatedAt.slice(0, 10)}` }], { after: 200 }))
   body.push(heading('Fragestellung'))
   body.push(paragraph(project.question || 'Noch offen.'))
-  if (project.note.trim()) { body.push(heading('Vorgehen und Notizen')); body.push(paragraph(project.note)) }
+  const notes = project.notes.filter(note => note.text.trim())
+  if (notes.length) {
+    body.push(heading('Notizen'))
+    for (const [index, note] of notes.entries()) {
+      body.push(paragraph([{ text: `Notizzettel ${index + 1}${note.shared ? ' (geteilt)' : ' (nicht geteilt)'}`, bold: true }], { before: 120, after: 60 }))
+      body.push(paragraph(note.text))
+    }
+  }
   body.push(heading('Quellenkandidaten'))
   if (!project.candidates.length) body.push(paragraph('Noch keine Quellen vorgemerkt.'))
   for (const { candidate, label, doc } of entries(project, docs)) {
