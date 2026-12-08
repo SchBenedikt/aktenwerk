@@ -537,7 +537,7 @@ export default function App() {
     try {
       await flushChanges()
       const saved = await saveIdFormat(formatDraft)
-      setIdFormat(saved); setFormatDraft(saved); await refresh()
+      setIdFormat(saved); setFormatDraft(saved); await refresh(); await refreshProjects()
       announce('Signaturformat wurde für alle Dokumente aktualisiert.')
     } catch (e) { announce(`Signaturformat: ${(e as Error).message}`) }
     finally { setBusy(false) }
@@ -627,16 +627,22 @@ export default function App() {
     await remoteDeleteResearchTask(id)
     await refreshResearch()
   }
+  async function refreshSignatureFormat() {
+    const format = await getIdFormat()
+    setIdFormat(format); setFormatDraft(format)
+    return format
+  }
   async function createProject(name: string, question: string) {
     await flushChanges()
     const project = await remoteCreateProject(name, question)
-    await refreshProjects()
+    await refreshProjects(); await refreshSignatureFormat()
     return project
   }
   async function saveProject(project: Project) {
     await flushChanges()
-    await remoteSaveProject(project)
-    await refreshProjects()
+    const saved = await remoteSaveProject(project)
+    await refreshProjects(); await refreshSignatureFormat()
+    return saved
   }
   async function deleteProject(id: string) {
     await flushChanges()
@@ -671,7 +677,7 @@ export default function App() {
         : archiveError && !archiveLoaded && page !== 'settings' ? <div className="content archive-unavailable"><div className="panel"><CircleHelp size={32} /><span className="overline accent">ARCHIVVERBINDUNG</span><h1>Der Bestand ist gerade nicht erreichbar.</h1><p>Die Anwendung läuft. Der verbundene Archivspeicher konnte nicht gelesen werden. Nach erfolgreicher Wiederverbindung wird dein Bestand hier geladen.</p><div className="method-note" role="alert">{archiveError}</div><div className="settings-actions"><button className="primary-btn" disabled={busy} onClick={retryArchive}>{busy ? <LoaderCircle size={16} className="spin" /> : <RotateCw size={16} />} Erneut verbinden</button><button className="secondary-btn" onClick={() => setPage('settings')}>Speicherverbindung anzeigen</button></div><small>Bei geöffnetem Fenster wird die Verbindung alle 15 Sekunden erneut geprüft.</small></div></div>
         : page === 'overview' ? <WorkspacePage docs={docs} tasks={researchTasks} peopleCount={people.length} openSource={openDoc} openResearch={id => { setSelectedResearchId(id || null); setPage('research') }} openCatalog={() => setPage('archive')} capture={() => setShowImport(true)} />
           : page === 'people' ? <PeoplePage people={people} relations={relations} docs={docs} createPerson={createPerson} changePerson={changePerson} deletePerson={deletePerson} addRelation={addRelation} deleteRelation={deleteRelation} linkDocument={linkDocument} openDocument={openDoc} announce={announce} saveState={saveState} />
-          : page === 'projects' ? <ProjectsPage projects={projects} docs={docs} createProject={createProject} saveProject={saveProject} deleteProject={deleteProject} openDocument={openDoc} announce={announce} onDirtyChange={reportProjectDirty} />
+          : page === 'projects' ? <ProjectsPage projects={projects} docs={docs} idFormat={idFormat} createProject={createProject} saveProject={saveProject} deleteProject={deleteProject} openDocument={openDoc} announce={announce} onDirtyChange={reportProjectDirty} />
           : page === 'research' ? <ResearchPage initialTaskId={selectedResearchId} tasks={researchTasks} people={people} docs={docs} createTask={createResearchTask} saveTask={saveResearchTask} deleteTask={deleteResearchTask} openDocument={openDoc} announce={announce} onDirtyChange={reportResearchDirty} />
           : page === 'archive' ? <SourceCatalog docs={docs} kinds={kinds} query={query} setQuery={setQuery} openSource={openDoc} capture={() => setShowImport(true)} />
               : page === 'register' ? <RegisterPage docs={docs} openDoc={openDoc} />

@@ -1,16 +1,17 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Check, Copy, Download, FolderKanban, Link2, Plus, Search, Share2, Trash2, Unlink } from 'lucide-react'
-import type { ArchiveDocument } from './storage'
+import type { ArchiveDocument, IdFormat } from './storage'
+import { formatCode } from './storage'
 import type { CandidateStatus, Project } from './projects'
-import { CANDIDATE_KINDS, CANDIDATE_STATUS, linkCandidate, nextCandidateCode, normalizeCandidate, normalizeProject, projectStats } from './projects'
+import { CANDIDATE_KINDS, CANDIDATE_STATUS, linkCandidate, normalizeCandidate, normalizeProject, projectStats } from './projects'
 import { newId } from './identity'
 import { createProjectShare, expiryDate, listProjectShares, revokeProjectShare, shareUrl, SHARE_SETTING_LABELS, type ShareSettings, type ShareSummary } from './share'
 import { downloadProjectDocx, downloadProjectLatex, downloadProjectMarkdown } from './projectExport'
 
 type Props = {
-  projects: Project[]; docs: ArchiveDocument[]
+  projects: Project[]; docs: ArchiveDocument[]; idFormat: IdFormat
   createProject: (name: string, question: string) => Promise<Project>
-  saveProject: (project: Project) => Promise<void>
+  saveProject: (project: Project) => Promise<Project>
   deleteProject: (id: string) => Promise<void>
   openDocument: (doc: ArchiveDocument) => void
   announce: (message: string) => void
@@ -22,7 +23,7 @@ type CandidateForm = { title: string; kind: string; repository: string; referenc
 const emptyCandidate: CandidateForm = { title: '', kind: CANDIDATE_KINDS[0], repository: '', reference: '' }
 const statuses = Object.keys(CANDIDATE_STATUS) as CandidateStatus[]
 
-export default function ProjectsPage({ projects, docs, createProject, saveProject, deleteProject, openDocument, announce, onDirtyChange }: Props) {
+export default function ProjectsPage({ projects, docs, idFormat, createProject, saveProject, deleteProject, openDocument, announce, onDirtyChange }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(projects[0]?.id || null)
   const [draft, setDraft] = useState<Project | null>(null)
   const [baseline, setBaseline] = useState<Project | null>(null)
@@ -32,6 +33,7 @@ export default function ProjectsPage({ projects, docs, createProject, saveProjec
   const [candidate, setCandidate] = useState<CandidateForm>(emptyCandidate)
   const [customKinds, setCustomKinds] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
+  const reservedSignature = useRef(0)
   const [shares, setShares] = useState<ShareSummary[]>([])
   const [shareBusy, setShareBusy] = useState(false)
   const [shareForm, setShareForm] = useState({ label: '', password: '', expiry: '30', settings: { showNotes: true, showCandidateNotes: true, showProvenance: true, showSources: true, allowDownloads: false } as ShareSettings })
@@ -93,8 +95,8 @@ export default function ProjectsPage({ projects, docs, createProject, saveProjec
     if (!draft) return
     setSaving(true)
     try {
-      await saveProject(draft)
-      const next = normalizeProject(draft)
+      const saved = await saveProject(draft)
+      const next = normalizeProject(saved)
       setDraft(next); setBaseline(next); setCandidate(emptyCandidate)
       announce('Projekt mit Quellenkandidaten gespeichert.')
     } catch (error) { announce(`Speichern fehlgeschlagen: ${(error as Error).message}`) }
@@ -145,8 +147,11 @@ export default function ProjectsPage({ projects, docs, createProject, saveProjec
   function addCandidate() {
     if (!draft || !candidate.title.trim()) return
     const now = new Date().toISOString()
+    const highest = Math.max(idFormat.nextNumber || 1, draft.number || 0, ...draft.candidates.map(item => item.number || 0))
+    if (reservedSignature.current < highest) reservedSignature.current = highest
+    const number = reservedSignature.current++
     patch({ candidates: [...draft.candidates, normalizeCandidate({
-      id: newId(), code: nextCandidateCode(draft), title: candidate.title.trim(), kind: candidate.kind, repository: candidate.repository, reference: candidate.reference,
+      id: newId(), number, code: formatCode(number, idFormat), title: candidate.title.trim(), kind: candidate.kind, repository: candidate.repository, reference: candidate.reference,
       url: '', note: '', status: 'idea', documentId: '', createdAt: now, updatedAt: now,
     })] })
     setCandidate({ ...emptyCandidate, kind: candidate.kind })
@@ -182,7 +187,7 @@ export default function ProjectsPage({ projects, docs, createProject, saveProjec
         })}{!visible.length && <div className="work-empty"><FolderKanban size={24} /><strong>{projects.length ? 'Kein passendes Projekt' : 'Noch kein Projekt'}</strong><p>{projects.length ? 'Passe den Suchbegriff an.' : 'Lege oben ein Projekt mit Fragestellung an und sammele erste Quellenideen.'}</p></div>}</div>
       </section>
       {draft ? <section className="panel research-editor">
-        <div className="research-editor-head"><div><span className="overline">PROJEKT · {draft.code}</span><h2>{draft.name || 'Ohne Namen'}</h2></div><button className="icon-btn danger-quiet" aria-label="Projekt löschen" disabled={saving} onClick={remove}><Trash2 size={16} /></button></div>
+        <div className="research-editor-head"><div><span className="overline">PROJEKT-SIGNATUR · {draft.code || 'folgt'}</span><h2>{draft.name || 'Ohne Namen'}</h2></div><button className="icon-btn danger-quiet" aria-label="Projekt löschen" disabled={saving} onClick={remove}><Trash2 size={16} /></button></div>
         <fieldset className="research-fieldset" disabled={saving}>
           <div className="section-intro"><h3>Fragestellung</h3><p>Halte die Frage fest, auf die der gesammelte Bestand später antworten soll. Quellenkandidaten dürfen hier zunächst reine Ideen sein.</p></div>
           <div className="field"><label htmlFor="project-name">Projektname</label><input id="project-name" value={draft.name} onChange={event => patch({ name: event.target.value })} /></div>
@@ -203,7 +208,7 @@ export default function ProjectsPage({ projects, docs, createProject, saveProjec
               const doc = docs.find(candidateDoc => candidateDoc.id === item.documentId)
               return <article className="project-candidate" key={item.id}>
                 <div className="project-candidate-head">
-                  <span className="overline">{draft.code}/{item.code} · {CANDIDATE_STATUS[item.status]}{doc ? ' · MIT QUELLE VERKNÜPFT' : ' · NOCH NICHT ERFASST'}</span>
+                  <span className="overline">{item.code || 'Signatur folgt'} · {CANDIDATE_STATUS[item.status]}{doc ? ' · MIT QUELLE VERKNÜPFT' : ' · NOCH NICHT ERFASST'}</span>
                   <button className="icon-btn danger-quiet" aria-label="Quellenkandidat entfernen" onClick={() => removeCandidate(item.id)}><Trash2 size={15} /></button>
                 </div>
                 <div className="field"><label htmlFor={`candidate-title-${item.id}`}>Bezeichnung</label><input id={`candidate-title-${item.id}`} value={item.title} onChange={event => patchCandidate(item.id, { title: event.target.value })} placeholder="z. B. Taufregister Musterstadt 1881" /></div>

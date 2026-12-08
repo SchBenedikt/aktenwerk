@@ -19,7 +19,7 @@ export type ArchiveDocument = {
   createdAt: string; updatedAt: string
 }
 export type IdFormat = { prefix: string; separator: string; padding: number; nextNumber: number }
-export const DEFAULT_FORMAT: IdFormat = { prefix: 'AF', separator: '-', padding: 5, nextNumber: 1 }
+export const DEFAULT_FORMAT: IdFormat = { prefix: 'SCH', separator: '-', padding: 5, nextNumber: 1 }
 export const DEFAULT_TYPES = ['Brief', 'Urkunde', 'Foto', 'Tagebuch', 'Postkarte', 'Zeitung', 'Notiz', 'Sonstiges']
 export function formatCode(number: number, format: IdFormat): string { return `${format.prefix}${format.separator}${String(number).padStart(format.padding, '0')}` }
 export function parseDocumentNumber(doc: { number?: number; code?: string }): number {

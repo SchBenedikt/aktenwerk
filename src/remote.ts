@@ -48,7 +48,7 @@ async function api(url: string, options?: RequestInit): Promise<Response> {
 async function snapshot(): Promise<Snapshot> {
   const result = await (await api('/api/archive/snapshot')).json()
   const manifest = result.manifest as Manifest
-  return { etag: result.etag, manifest: { ...manifest, version: 2, personSequence: manifest.personSequence || 0, people: (manifest.people || []).map(normalizePerson), relations: manifest.relations || [], researchTasks: (manifest.researchTasks || []).map(normalizeResearchTask), projectSequence: manifest.projectSequence || 0, projects: (manifest.projects || []).map(normalizeProject) } }
+  return { etag: result.etag, manifest: { ...manifest, version: 2, idFormat: manifest.idFormat || DEFAULT_FORMAT, personSequence: manifest.personSequence || 0, people: (manifest.people || []).map(normalizePerson), relations: manifest.relations || [], researchTasks: (manifest.researchTasks || []).map(normalizeResearchTask), projectSequence: manifest.projectSequence || 0, projects: (manifest.projects || []).map(normalizeProject) } }
 }
 async function putSnapshot(manifest: Manifest, etag: string | null) {
   await api('/api/archive/snapshot', { method: 'PUT', headers: { 'Content-Type': 'application/json', ...(etag ? { 'If-Match': etag } : {}) }, body: JSON.stringify(manifest) })
@@ -252,10 +252,17 @@ export async function remoteDeleteDocument(id: string) {
 export async function remoteSaveIdFormat(value: IdFormat): Promise<IdFormat> {
   const format = validateIdFormat(value)
   const { manifest, etag } = await snapshot()
-  const maxNumber = Math.max(0, ...manifest.documents.map(parseDocumentNumber))
+  const maxNumber = Math.max(0, ...signatureNumbers(manifest))
   if (format.nextNumber <= maxNumber) throw new Error(`Die nächste Nummer muss größer als ${maxNumber} sein.`)
   manifest.idFormat = format
   manifest.documents = manifest.documents.map(doc => ({ ...doc, number: parseDocumentNumber(doc), code: formatCode(parseDocumentNumber(doc), format) }))
+  manifest.projects = manifest.projects.map(project => ({
+    ...project,
+    number: signatureNumber(project.code),
+    code: signatureNumber(project.code) > 0 ? formatCode(signatureNumber(project.code), format) : project.code,
+    candidates: project.candidates.map(candidate => ({ ...candidate, number: signatureNumber(candidate.code), code: formatCode(signatureNumber(candidate.code), format) })),
+  }))
+  manifest.sequence = Math.max(manifest.sequence || 0, maxNumber)
   await putSnapshot(manifest, etag)
   return format
 }
@@ -337,6 +344,7 @@ export async function remoteRestoreDocuments(imported: ArchiveDocument[], import
       projectById.set(project.id, { ...project, candidates })
     }
     manifest.projects = Array.from(projectById.values())
+    assignUniqueProjectSignatures(manifest)
     await putSnapshot(manifest, etag)
     for (const doc of updates) {
       const old = existing.find(item => item.id === doc.id)
@@ -425,31 +433,85 @@ export async function remoteDeleteResearchTask(id: string): Promise<void> {
 export async function remoteListProjects(): Promise<Project[]> {
   return (await snapshot()).manifest.projects
 }
+function signatureNumber(code: string | undefined): number {
+  return Number(code?.match(/(\d+)$/)?.[1] || 0)
+}
+function signatureNumbers(manifest: Manifest): number[] {
+  return [
+    ...manifest.documents.map(doc => signatureNumber(doc.code)),
+    ...manifest.projects.flatMap(project => [signatureNumber(project.code), ...project.candidates.map(candidate => signatureNumber(candidate.code))]),
+  ].filter(number => number > 0)
+}
+function nextSignatureNumber(manifest: Manifest): number {
+  return Math.max(manifest.idFormat?.nextNumber || 1, (manifest.sequence || 0) + 1, ...signatureNumbers(manifest).map(number => number + 1), 1)
+}
+function usedSignatureNumbers(manifest: Manifest, exceptProjectId?: string): Set<number> {
+  const used = new Set<number>()
+  for (const doc of manifest.documents) { const number = signatureNumber(doc.code); if (number) used.add(number) }
+  for (const project of manifest.projects) {
+    if (project.id === exceptProjectId) continue
+    const projectNumber = signatureNumber(project.code); if (projectNumber) used.add(projectNumber)
+    for (const candidate of project.candidates) { const candidateNumber = signatureNumber(candidate.code); if (candidateNumber) used.add(candidateNumber) }
+  }
+  return used
+}
+function assignUniqueProjectSignatures(manifest: Manifest): void {
+  const format = manifest.idFormat || DEFAULT_FORMAT
+  const used = new Set<number>()
+  for (const doc of manifest.documents) { const number = signatureNumber(doc.code); if (number) used.add(number) }
+  let next = Math.max(format.nextNumber || 1, (manifest.sequence || 0) + 1, ...signatureNumbers(manifest).map(number => number + 1), 1)
+  const claim = (entity: { number: number; code: string }) => {
+    const number = signatureNumber(entity.code)
+    if (number > 0 && !used.has(number) && formatCode(number, format) === entity.code) { used.add(number); next = Math.max(next, number + 1); entity.number = number; return }
+    entity.number = next
+    entity.code = formatCode(next, format)
+    used.add(next)
+    next++
+  }
+  for (const project of manifest.projects) {
+    claim(project)
+    for (const candidate of project.candidates) claim(candidate)
+  }
+  manifest.idFormat = { ...format, nextNumber: Math.max(next, ...Array.from(used).map(number => number + 1)) }
+  manifest.sequence = Math.max(manifest.sequence || 0, ...Array.from(used))
+}
 export async function remoteCreateProject(name: string, question = ''): Promise<Project> {
   if (!name.trim()) throw new Error('Bitte einen Projektnamen eingeben.')
   const { manifest, etag } = await snapshot()
-  const used = manifest.projects.map(project => Number(project.code.match(/(\d+)$/)?.[1] || 0))
-  const number = Math.max(manifest.projectSequence || 0, ...used, 0) + 1
+  const format = manifest.idFormat || DEFAULT_FORMAT
+  const number = nextSignatureNumber(manifest)
   const now = new Date().toISOString()
-  const project: Project = { id: newId(), code: `PJ-${String(number).padStart(4, '0')}`, name: name.trim(), question: question.trim(), notes: [], candidates: [], createdAt: now, updatedAt: now }
+  const project: Project = { id: newId(), number, code: formatCode(number, format), name: name.trim(), question: question.trim(), notes: [], candidates: [], createdAt: now, updatedAt: now }
   manifest.projects.push(project)
-  manifest.projectSequence = number
+  manifest.idFormat = { ...format, nextNumber: number + 1 }
+  manifest.sequence = Math.max(manifest.sequence || 0, number)
   await putSnapshot(manifest, etag)
   return project
 }
-export async function remoteSaveProject(value: Project): Promise<void> {
+export async function remoteSaveProject(value: Project): Promise<Project> {
   const { manifest, etag } = await snapshot()
   if (!value.name.trim()) throw new Error('Das Projekt braucht einen Namen.')
   if (!manifest.projects.some(project => project.id === value.id)) throw new Error('Projekt im Archiv nicht gefunden.')
+  const format = manifest.idFormat || DEFAULT_FORMAT
   const documentIds = new Set(manifest.documents.map(doc => doc.id))
-  const candidates = (value.candidates || []).filter(candidate => candidate.title.trim() || candidate.documentId).map((candidate, index): SourceCandidate => {
+  const used = usedSignatureNumbers(manifest, value.id)
+  const projectNumber = signatureNumber(value.code)
+  if (projectNumber) used.add(projectNumber)
+  let next = nextSignatureNumber(manifest)
+  const candidates = (value.candidates || []).filter(candidate => candidate.title.trim() || candidate.documentId).map((candidate): SourceCandidate => {
     const documentId = documentIds.has(candidate.documentId) ? candidate.documentId : ''
-    return { ...normalizeCandidate({ ...candidate, code: candidate.code || `Q${index + 1}` }), documentId, status: documentId ? (candidate.status === 'excluded' ? 'excluded' : 'linked') : candidate.status === 'linked' ? 'found' : candidate.status }
+    const number = signatureNumber(candidate.code)
+    const keep = number > 0 && !used.has(number) && formatCode(number, format) === candidate.code
+    const assigned = keep ? number : next++
+    used.add(assigned)
+    next = Math.max(next, assigned + 1)
+    return normalizeCandidate({ ...candidate, number: assigned, code: formatCode(assigned, format), documentId, status: documentId ? (candidate.status === 'excluded' ? 'excluded' : 'linked') : candidate.status === 'linked' ? 'found' : candidate.status })
   })
-  const project = normalizeProject({ ...value, name: value.name.trim(), candidates, updatedAt: new Date().toISOString() })
+  const project = normalizeProject({ ...value, number: projectNumber || next++, name: value.name.trim(), candidates, updatedAt: new Date().toISOString() })
   manifest.projects = manifest.projects.map(item => item.id === project.id ? project : item)
-  manifest.projectSequence = Math.max(manifest.projectSequence || 0, ...manifest.projects.map(item => Number(item.code.match(/(\d+)$/)?.[1] || 0)))
+  assignUniqueProjectSignatures(manifest)
   await putSnapshot(manifest, etag)
+  return manifest.projects.find(item => item.id === project.id) || project
 }
 export async function remoteDeleteProject(id: string): Promise<void> {
   const { manifest, etag } = await snapshot()

@@ -12,7 +12,8 @@ export const CANDIDATE_KINDS = ['Kirchenbuch', 'Standesamt', 'Archiv', 'Literatu
 
 export type SourceCandidate = {
   id: string
-  /** Stabile Kennung innerhalb des Projekts, z. B. Q1 → PJ-0001/Q1. */
+  /** Laufende Signatur im gemeinsamen Quellenformat, z. B. SCH-00002. */
+  number: number
   code: string
   title: string
   kind: string
@@ -38,6 +39,8 @@ export type ProjectNote = {
 
 export type Project = {
   id: string
+  /** Laufende Signatur im gemeinsamen Quellenformat, z. B. SCH-00001. */
+  number: number
   code: string
   name: string
   question: string
@@ -53,6 +56,7 @@ export function normalizeCandidate(candidate: SourceCandidate, fallbackDate = st
   const documentId = candidate.documentId || ''
   return {
     id: candidate.id,
+    number: candidate.number || Number(candidate.code?.match(/(\d+)$/)?.[1] || 0),
     code: candidate.code || '',
     title: candidate.title || '',
     kind: candidate.kind || 'Sonstiges',
@@ -85,11 +89,12 @@ export function normalizeProject(project: Project): Project {
   const { note: _legacyNote, ...rest } = project as Project & { note?: string }
   return {
     ...rest,
+    number: project.number || Number(project.code?.match(/(\d+)$/)?.[1] || 0),
     code: project.code || '',
     name: project.name || '',
     question: project.question || '',
     notes,
-    candidates: (project.candidates || []).map((candidate, index) => normalizeCandidate({ ...candidate, code: candidate.code || `Q${index + 1}` }, created)),
+    candidates: (project.candidates || []).map(candidate => normalizeCandidate(candidate, created)),
     createdAt: created,
     updatedAt: project.updatedAt || created,
   }
@@ -104,13 +109,8 @@ export function linkCandidate(candidate: SourceCandidate, documentId: string): S
   }
 }
 
-export function candidateLabel(project: Project, candidate: SourceCandidate): string {
-  return candidate.code ? `${project.code}/${candidate.code}` : project.code
-}
-
-export function nextCandidateCode(project: Project): string {
-  const used = project.candidates.map(candidate => Number(candidate.code?.match(/(\d+)$/)?.[1] || 0))
-  return `Q${Math.max(0, ...used) + 1}`
+export function candidateLabel(candidate: SourceCandidate): string {
+  return candidate.code || 'ohne Signatur'
 }
 
 export function projectStats(project: Project): { candidates: number; linked: number; open: number; excluded: number } {

@@ -278,7 +278,7 @@ async function viewOf(access: ShareAccess): Promise<ShareView> {
   const settings = settingsOf(row)
   const manifest = (await readSnapshot()).manifest
   const candidates = project.candidates.map(candidate => {
-    const shared: SharedCandidate = { code: `${project.code}/${candidate.code}`, title: candidate.title, kind: candidate.kind, status: candidate.status, documentId: settings.showSources ? candidate.documentId : '' }
+    const shared: SharedCandidate = { code: candidate.code, title: candidate.title, kind: candidate.kind, status: candidate.status, documentId: settings.showSources ? candidate.documentId : '' }
     if (settings.showProvenance) { shared.repository = candidate.repository; shared.reference = candidate.reference; shared.url = candidate.url }
     if (settings.showCandidateNotes) shared.note = candidate.note
     return shared

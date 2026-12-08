@@ -28,7 +28,7 @@ const DEFAULT_DATA_DIRECTORY = '.aktenwerk-data'
 export function initialManifest(): ArchiveManifest {
   return {
     format: 'aktenwerk-webdav', version: 2,
-    idFormat: { prefix: 'AF', separator: '-', padding: 5, nextNumber: 1 },
+    idFormat: { prefix: 'SCH', separator: '-', padding: 5, nextNumber: 1 },
     documentTypes: ['Brief', 'Urkunde', 'Foto', 'Tagebuch', 'Postkarte', 'Zeitung', 'Notiz', 'Sonstiges'],
     sequence: 0, documents: [], personSequence: 0, people: [], relations: [], researchTasks: [], projectSequence: 0, projects: [],
   }
@@ -131,6 +131,7 @@ async function openDatabase(): Promise<DatabaseSync> {
   if (pending.length) store.exec(`PRAGMA user_version = ${pending[pending.length - 1].version};`)
   const archiveRow = store.prepare('SELECT 1 AS found FROM archive WHERE id = 1').get()
   if (!archiveRow) store.prepare('INSERT INTO archive (id, data, updated_at) VALUES (1, ?, ?)').run(Buffer.from(JSON.stringify(initialManifest())), new Date().toISOString())
+  migrateProjectSignatures(store)
   await chmod(file, 0o600).catch(() => {})
   return store
 }
@@ -146,6 +147,61 @@ export async function database(): Promise<DatabaseSync> {
     db = await opening
     return db
   } finally { opening = null }
+}
+
+function signatureNumber(code: unknown): number {
+  const match = String(code || '').match(/(\d+)$/)
+  return match ? Number(match[1]) : 0
+}
+
+function formatSignature(number: number, format: { prefix: string; separator: string; padding: number }): string {
+  return `${format.prefix}${format.separator}${String(number).padStart(format.padding, '0')}`
+}
+
+/**
+ * Schema 3 hat die Signaturformate vereinheitlicht: Dokumente, Projekte und
+ * Quellenkandidaten teilen sich einen laufenden Zähler im Signaturformat.
+ * Alte Projektkennungen (PJ-…) und Kandidatenkürzel (Q1) werden einmalig
+ * automatisch auf gültige, freie Signaturen umgestellt.
+ */
+function migrateProjectSignatures(store: DatabaseSync): void {
+  const row = store.prepare('SELECT data FROM archive WHERE id = 1').get() as DbRow | undefined
+  if (!row) return
+  const manifest = JSON.parse(Buffer.from(row.data).toString('utf8')) as ArchiveManifest
+  const format = manifest.idFormat
+  if (!format) return
+  const projects = manifest.projects || []
+  if (!projects.length) return
+  const numbers: number[] = []
+  for (const doc of manifest.documents) numbers.push(signatureNumber(doc.code))
+  for (const project of projects) {
+    numbers.push(signatureNumber(project.code))
+    for (const candidate of (project.candidates || []) as Array<Record<string, unknown>>) numbers.push(signatureNumber(candidate.code))
+  }
+  let next = Math.max(Number(format.nextNumber) || 1, (Number(manifest.sequence) || 0) + 1, ...numbers.map(number => number + 1), 1)
+  let changed = false
+  for (const project of projects) {
+    const number = signatureNumber(project.code)
+    if (!number || project.code !== formatSignature(number, format)) {
+      project.number = next
+      project.code = formatSignature(next, format)
+      next++
+      changed = true
+    } else project.number = number
+    for (const candidate of (project.candidates || []) as Array<Record<string, unknown>>) {
+      const candidateNumber = signatureNumber(candidate.code)
+      if (!candidateNumber || candidate.code !== formatSignature(candidateNumber, format)) {
+        candidate.number = next
+        candidate.code = formatSignature(next, format)
+        next++
+        changed = true
+      } else candidate.number = candidateNumber
+    }
+  }
+  if (!changed) return
+  format.nextNumber = next
+  manifest.sequence = next - 1
+  store.prepare('UPDATE archive SET data = ?, updated_at = ? WHERE id = 1').run(Buffer.from(JSON.stringify(manifest)), new Date().toISOString())
 }
 
 export async function schemaVersion(): Promise<number> {

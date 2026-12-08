@@ -8,19 +8,19 @@ import { remoteCreateProject, remoteSaveProject } from '../src/remote'
 const now = '2026-12-08T10:00:00.000Z'
 
 const project: Project = {
-  id: 'project-1', code: 'PJ-0001', name: 'Herkunft der Familie Müller', question: 'Woher stammt Anna Müller?',
+  id: 'project-1', number: 1, code: 'SCH-00001', name: 'Herkunft der Familie Müller', question: 'Woher stammt Anna Müller?',
   notes: [
     { id: 'note-1', text: 'Tauf- und Heiratsregister prüfen', shared: true, createdAt: now, updatedAt: now },
     { id: 'note-2', text: 'Interner Hinweis', shared: false, createdAt: now, updatedAt: now },
   ],
   createdAt: now, updatedAt: now,
   candidates: [
-    { id: 'candidate-1', code: 'Q1', title: 'Taufregister Musterstadt 1881', kind: 'Kirchenbuch', repository: 'Pfarrarchiv', reference: 'KB 12', url: '', note: 'Noch nicht digitalisiert', status: 'idea', documentId: '', createdAt: now, updatedAt: now },
-    { id: 'candidate-2', code: 'Q2', title: 'Heiratsregister 1902', kind: 'Standesamt', repository: 'Stadtarchiv', reference: 'C 4', url: '', note: '', status: 'linked', documentId: 'doc-1', createdAt: now, updatedAt: now },
+    { id: 'candidate-1', number: 2, code: 'SCH-00002', title: 'Taufregister Musterstadt 1881', kind: 'Kirchenbuch', repository: 'Pfarrarchiv', reference: 'KB 12', url: '', note: 'Noch nicht digitalisiert', status: 'idea', documentId: '', createdAt: now, updatedAt: now },
+    { id: 'candidate-2', number: 3, code: 'SCH-00003', title: 'Heiratsregister 1902', kind: 'Standesamt', repository: 'Stadtarchiv', reference: 'C 4', url: '', note: '', status: 'linked', documentId: 'doc-1', createdAt: now, updatedAt: now },
   ],
 }
 
-const snapshot = (projects: Project[], documents: Array<{ id: string; assets: unknown[] }> = []) => ({
+const snapshot = (projects: Project[], documents: Array<{ id: string; code?: string; assets: unknown[] }> = []) => ({
   format: 'aktenwerk-webdav', version: 2,
   idFormat: DEFAULT_FORMAT, documentTypes: ['Urkunde'], sequence: 0, documents,
   personSequence: 0, people: [], relations: [], researchTasks: [], projectSequence: projects.length ? 1 : 0, projects,
@@ -50,7 +50,8 @@ test('legacy projects gain missing fields without losing their question or candi
   assert.equal(normalized.notes[0].shared, true)
   assert.equal(normalized.code, '')
   assert.equal(normalized.candidates[0].kind, 'Sonstiges')
-  assert.equal(normalized.candidates[0].code, 'Q1')
+  assert.equal(normalized.candidates[0].code, '')
+  assert.equal(normalized.candidates[0].number, 0)
   assert.equal(normalized.candidates[0].status, 'linked')
   assert.equal(normalized.candidates[0].repository, '')
 })
@@ -67,14 +68,25 @@ test('projects can be created with a name and question before any source exists'
   const mock = mockFetch(snapshot([]))
   try {
     const created = await remoteCreateProject('Herkunft der Familie Müller', 'Woher stammt Anna?')
-    assert.equal(created.code, 'PJ-0001')
+    assert.equal(created.code, 'SCH-00001')
     assert.equal(created.name, 'Herkunft der Familie Müller')
     assert.equal(created.question, 'Woher stammt Anna?')
     assert.deepEqual(created.candidates, [])
     const saved = mock.saved()
     assert.equal(saved.projects.length, 1)
-    assert.equal(saved.projectSequence, 1)
-    assert.equal(saved.projects[0].code, 'PJ-0001')
+    assert.equal(saved.sequence, 1)
+    assert.equal(saved.idFormat.nextNumber, 2)
+    assert.equal(saved.projects[0].code, 'SCH-00001')
+  } finally { mock.restore() }
+})
+
+test('projects draw from the same running signature as documents', async () => {
+  const mock = mockFetch(snapshot([], [{ id: 'doc-1', code: 'SCH-00001', assets: [] }]))
+  try {
+    const created = await remoteCreateProject('Neues Projekt', 'Frage')
+    assert.equal(created.code, 'SCH-00002')
+    assert.equal(mock.saved().idFormat.nextNumber, 3)
+    assert.equal(mock.saved().sequence, 2)
   } finally { mock.restore() }
 })
 
@@ -98,6 +110,7 @@ test('saving a project keeps candidates without files and only links existing ar
     assert.equal(saved.projects[0].candidates[1].status, 'linked')
     assert.equal(saved.projects[0].candidates[2].documentId, '')
     assert.equal(saved.projects[0].candidates[2].status, 'idea')
+    assert.equal(saved.projects[0].candidates[2].code, 'SCH-00004')
   } finally { mock.restore() }
 })
 

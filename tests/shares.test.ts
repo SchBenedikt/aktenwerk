@@ -11,14 +11,14 @@ const dataDirectory = await mkdtemp(path.join(tmpdir(), 'aktenwerk-share-'))
 process.env.AKTENWERK_DATA_DIR = dataDirectory
 
 const project = {
-  id: 'project-1', code: 'PJ-0001', name: 'Herkunft der Familie Müller', question: 'Woher stammt Anna?',
+  id: 'project-1', number: 1, code: 'SCH-00001', name: 'Herkunft der Familie Müller', question: 'Woher stammt Anna?',
   notes: [
     { id: 'note-1', text: 'Tauf- und Heiratsregister prüfen', shared: true, createdAt: now, updatedAt: now },
     { id: 'note-2', text: 'Interner Hinweis', shared: false, createdAt: now, updatedAt: now },
   ],
   createdAt: now, updatedAt: now,
   candidates: [
-    { id: 'candidate-1', code: 'Q1', title: 'Taufregister 1881', kind: 'Kirchenbuch', repository: 'Pfarrarchiv', reference: 'KB 12', url: 'https://example.org/kb12', note: 'Noch nicht digitalisiert', status: 'linked', documentId: 'doc-1', createdAt: now, updatedAt: now },
+    { id: 'candidate-1', number: 2, code: 'SCH-00002', title: 'Taufregister 1881', kind: 'Kirchenbuch', repository: 'Pfarrarchiv', reference: 'KB 12', url: 'https://example.org/kb12', note: 'Noch nicht digitalisiert', status: 'linked', documentId: 'doc-1', createdAt: now, updatedAt: now },
   ],
 }
 const document = {
@@ -41,10 +41,10 @@ test('share links apply password, settings, expiry and revocation to project dat
     await assert.rejects(readSharedProject(share.id, 'falsch'), /passwort/i)
 
     const view = await readSharedProject(share.id, 'geheim')
-    assert.equal(view.project.code, 'PJ-0001')
+    assert.equal(view.project.code, 'SCH-00001')
     assert.equal(view.project.question, 'Woher stammt Anna?')
     assert.equal(view.project.notes.length, 0)
-    assert.equal(view.project.candidates[0].code, 'PJ-0001/Q1')
+    assert.equal(view.project.candidates[0].code, 'SCH-00002')
     assert.equal(view.project.candidates[0].repository, undefined)
     assert.equal(view.project.candidates[0].note, undefined)
     assert.equal(view.sources.length, 1)

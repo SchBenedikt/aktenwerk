@@ -8,7 +8,7 @@ import { downloadFile } from './backup'
 type Entry = { candidate: SourceCandidate; label: string; doc?: ArchiveDocument }
 
 function entries(project: Project, docs: ArchiveDocument[]): Entry[] {
-  return project.candidates.map(candidate => ({ candidate, label: candidateLabel(project, candidate), doc: docs.find(doc => doc.id === candidate.documentId) }))
+  return project.candidates.map(candidate => ({ candidate, label: candidateLabel(candidate), doc: docs.find(doc => doc.id === candidate.documentId) }))
 }
 
 function header(project: Project): string[] {
@@ -47,7 +47,7 @@ export function projectMarkdown(project: Project, docs: ArchiveDocument[]): stri
   lines.push('## Verknüpfte Quellen', '')
   if (!linked.length) lines.push('Noch keine Quelle mit einem Kandidaten verknüpft.', '')
   for (const { doc, label } of linked) lines.push(`- **${doc.code} · ${doc.title}** (${label}) — ${sourceCitation(doc)}`)
-  lines.push('', 'Erstellt mit Aktenwerk. Kennungen wie AF-00001, PJ-0001 und PJ-0001/Q1 dienen der Nachvollziehbarkeit in der Seminararbeit.', '')
+  lines.push('', 'Erstellt mit Aktenwerk. Dokumente, Projekte und Quellenkandidaten teilen sich eine laufende Signatur (z. B. SCH-00001) und sind damit in der Seminararbeit eindeutig zitierbar.', '')
   return lines.join('\n')
 }
 
@@ -104,7 +104,7 @@ export function projectLatex(project: Project, docs: ArchiveDocument[]): string 
     for (const { doc, label } of linked) out.push('\\item \\textbf{' + tex(`${doc.code} · ${doc.title}`) + '} (' + tex(label) + ') — ' + tex(sourceCitation(doc)))
     out.push('\\end{itemize}')
   }
-  out.push('', '\\noindent\\footnotesize Erstellt mit Aktenwerk. Kennungen wie AF-00001, PJ-0001 und PJ-0001/Q1 dienen der Nachvollziehbarkeit in der Seminararbeit.', '\\end{document}', '')
+  out.push('', '\\noindent\\footnotesize Erstellt mit Aktenwerk. Dokumente, Projekte und Quellenkandidaten teilen sich eine laufende Signatur (z. B. SCH-00001) und sind damit in der Seminararbeit eindeutig zitierbar.', '\\end{document}', '')
   return out.join('\n')
 }
 
@@ -154,7 +154,7 @@ export async function buildProjectDocx(project: Project, docs: ArchiveDocument[]
   body.push(heading('Verknüpfte Quellen'))
   if (!linked.length) body.push(paragraph('Noch keine Quelle mit einem Kandidaten verknüpft.'))
   for (const { doc, label } of linked) body.push(bullet(`${doc.code} · ${doc.title} (${label})`, sourceCitation(doc)))
-  body.push(paragraph('Erstellt mit Aktenwerk. Kennungen wie AF-00001, PJ-0001 und PJ-0001/Q1 dienen der Nachvollziehbarkeit in der Seminararbeit.', { before: 240 }))
+  body.push(paragraph('Erstellt mit Aktenwerk. Dokumente, Projekte und Quellenkandidaten teilen sich eine laufende Signatur (z. B. SCH-00001) und sind damit in der Seminararbeit eindeutig zitierbar.', { before: 240 }))
 
   const document = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +

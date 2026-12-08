@@ -28,8 +28,8 @@ const person = {
 const relation = { id: 'relation-1', fromId: 'person-1', toId: 'person-1', type: 'parent', note: '', documentIds: ['doc-1'], createdAt: now }
 const task = { id: 'task-1', title: 'Wer war Anna?', question: '', status: 'open', priority: 'normal', personIds: ['person-1'], documentIds: ['doc-1'], nextStep: '', finding: '', sourceAssessments: [], createdAt: now, updatedAt: now }
 const project = {
-  id: 'project-1', code: 'PJ-0001', name: 'Herkunft der Familie', question: 'Woher stammt Anna?', note: '', createdAt: now, updatedAt: now,
-  candidates: [{ id: 'candidate-1', code: 'Q1', title: 'Taufregister 1881', kind: 'Kirchenbuch', repository: 'Pfarrarchiv', reference: 'KB 12', url: '', note: 'Noch nicht erfasst', status: 'idea', documentId: '', createdAt: now, updatedAt: now }],
+  id: 'project-1', number: 1, code: 'SCH-00001', name: 'Herkunft der Familie', question: 'Woher stammt Anna?', note: '', createdAt: now, updatedAt: now,
+  candidates: [{ id: 'candidate-1', number: 2, code: 'SCH-00002', title: 'Taufregister 1881', kind: 'Kirchenbuch', repository: 'Pfarrarchiv', reference: 'KB 12', url: '', note: 'Noch nicht erfasst', status: 'idea', documentId: '', createdAt: now, updatedAt: now }],
 }
 
 function splitArchive() {
