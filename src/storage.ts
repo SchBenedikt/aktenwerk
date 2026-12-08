@@ -4,7 +4,9 @@ import type { Project } from './projects'
 import { newId } from './identity'
 
 export type Stage = 'captured' | 'described' | 'transcribed' | 'verified'
-export type Asset = { id: string; name: string; type: string; size: number; blob: Blob; transcript: string; ocrText: string; notes: string; reviewedAt?: string; remote?: boolean; remoteUrl?: string; missing?: boolean; forceUpload?: boolean }
+/** Markierter Bereich auf einer Bildseite; Koordinaten als Anteile der Bildbreite und -höhe (0–1). */
+export type Annotation = { id: string; x: number; y: number; width: number; height: number; note: string; createdAt: string }
+export type Asset = { id: string; name: string; type: string; size: number; blob: Blob; transcript: string; ocrText: string; notes: string; annotations?: Annotation[]; reviewedAt?: string; remote?: boolean; remoteUrl?: string; missing?: boolean; forceUpload?: boolean }
 export type SourceDescription = {
   repository: string; collection: string; creator: string; folio: string
   language: string; medium: string; extent: string; condition: string; rights: string; reliability: string
@@ -15,6 +17,8 @@ export type ArchiveDocument = {
   id: string; number: number; code: string; title: string; kind: string
   /** Archivdokument, das einem Projekt zugeordnet wurde. */
   projectId?: string
+  /** Exaktes Datum als JJJJ-MM-TT, wenn Tag und Monat bekannt sind. */
+  dateISO?: string
   dateLabel: string; year: string; dateStatus: 'known' | 'approx' | 'unknown'; place: string; people: string[]; personIds: string[]; tags: string[]
   source: string; reference: string; summary: string; notes: string
   description?: SourceDescription
@@ -25,6 +29,26 @@ export type IdFormat = { prefix: string; separator: string; padding: number; nex
 export const DEFAULT_FORMAT: IdFormat = { prefix: 'SCH', separator: '-', padding: 5, nextNumber: 1 }
 export const DEFAULT_TYPES = ['Brief', 'Urkunde', 'Foto', 'Tagebuch', 'Postkarte', 'Zeitung', 'Notiz', 'Sonstiges']
 export function formatCode(number: number, format: IdFormat): string { return `${format.prefix}${format.separator}${String(number).padStart(format.padding, '0')}` }
+export function formatExactDate(value?: string): string {
+  const match = (value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  return match ? `${match[3]}.${match[2]}.${match[1]}` : ''
+}
+/** Beste verfügbare Datumsangabe: genaues Datum, sonst Freitext, sonst Jahr. */
+export function documentDate(doc: Pick<ArchiveDocument, 'dateISO' | 'dateLabel' | 'year'>): string {
+  return formatExactDate(doc.dateISO) || doc.dateLabel || doc.year
+}
+/** Sortierbare Datumsangabe, die ein exaktes Datum bevorzugt. */
+export function documentDateSort(doc: Pick<ArchiveDocument, 'dateISO' | 'dateLabel' | 'year'>): string {
+  return doc.dateISO || doc.year || doc.dateLabel || ''
+}
+export function normalizeAnnotations(value: unknown): Annotation[] {
+  if (!Array.isArray(value)) return []
+  const clamp = (number: unknown) => Math.min(1, Math.max(0, Number(number) || 0))
+  return value
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+    .map(item => ({ id: String(item.id || newId()), note: String(item.note || ''), createdAt: String(item.createdAt || ''), x: clamp(item.x), y: clamp(item.y), width: clamp(item.width), height: clamp(item.height) }))
+    .filter(item => item.width > 0 && item.height > 0)
+}
 export function parseDocumentNumber(doc: { number?: number; code?: string }): number {
   if (Number.isSafeInteger(doc.number) && (doc.number ?? 0) > 0) return doc.number!
   return Number(doc.code?.match(/(\d+)$/)?.[1] || 0)
@@ -46,7 +70,7 @@ export async function createDocument(files: File[], values: Partial<ArchiveDocum
 export async function saveDocument(doc: ArchiveDocument): Promise<void> { return (await import('./remote')).remoteSaveDocument(doc) }
 export async function deleteDocument(id: string): Promise<void> { return (await import('./remote')).remoteDeleteDocument(id) }
 export async function addAssets(doc: ArchiveDocument, files: File[]): Promise<ArchiveDocument> {
-  const assets = files.map(file => ({ id: newId(), name: file.name, type: file.type || 'application/octet-stream', size: file.size, blob: file, transcript: '', ocrText: '', notes: '' }))
+  const assets = files.map(file => ({ id: newId(), name: file.name, type: file.type || 'application/octet-stream', size: file.size, blob: file, transcript: '', ocrText: '', notes: '', annotations: [] }))
   const updated = { ...doc, assets: [...doc.assets, ...assets] }
   await saveDocument(updated)
   return updated
@@ -83,7 +107,7 @@ export async function readLegacyArchive(): Promise<LegacyArchive | null> {
     const documents = docs.map(doc => ({
       ...doc, number: parseDocumentNumber(doc), personIds: doc.personIds || [], dateStatus: doc.dateStatus || (doc.year || doc.dateLabel ? 'known' : 'unknown'),
       assets: (doc.assets || []).map((asset, index) => ({ ...asset, blob: asset.blob || blobs.get(asset.id) || new Blob(),
-        transcript: asset.transcript ?? (index === 0 ? doc.transcript || '' : ''), ocrText: asset.ocrText ?? (index === 0 ? doc.ocrText || '' : ''), notes: asset.notes || '' })),
+        transcript: asset.transcript ?? (index === 0 ? doc.transcript || '' : ''), ocrText: asset.ocrText ?? (index === 0 ? doc.ocrText || '' : ''), notes: asset.notes || '', annotations: normalizeAnnotations(asset.annotations) })),
     }))
     if (documents.some(doc => doc.assets.some(asset => !asset.blob.size && asset.size > 0))) throw new Error('Im alten Browserarchiv fehlt mindestens eine Originaldatei. Der Bestand wird nicht gelöscht.')
     return { documents, idFormat: format || DEFAULT_FORMAT, documentTypes: types || DEFAULT_TYPES }

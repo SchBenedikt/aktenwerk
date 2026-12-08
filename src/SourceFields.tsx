@@ -1,6 +1,6 @@
 import { Copy } from 'lucide-react'
 import type { ArchiveDocument, SourceDescription } from './storage'
-import { sourceCitation, sourceDescription } from './sources'
+import { shortCitation, sourceCitation, sourceDescription } from './sources'
 
 type Props = { doc: ArchiveDocument; onChange: (description: SourceDescription) => void; announce: (message: string) => void }
 export default function SourceFields({ doc, onChange, announce }: Props) {
@@ -9,6 +9,10 @@ export default function SourceFields({ doc, onChange, announce }: Props) {
   async function copyCitation() {
     try { await navigator.clipboard.writeText(sourceCitation(doc)); announce('Quellenzitat kopiert.') }
     catch { announce('Das Zitat konnte nicht kopiert werden. Du kannst es im Zitierfeld markieren und kopieren.') }
+  }
+  async function copyShort() {
+    try { await navigator.clipboard.writeText(shortCitation(doc)); announce(`${shortCitation(doc)} kopiert.`) }
+    catch { announce('Die Signatur konnte nicht kopiert werden. Du kannst sie im Feld markieren und kopieren.') }
   }
   return <div className="source-description">
     <div className="section-intro"><h3>Provenienz und Zitierangaben</h3><p>Halte Aufbewahrungsort, Bestand und genaue Fundstelle fest. Die interne Archiv-ID ersetzt die Originalsignatur nicht.</p></div>
@@ -22,6 +26,7 @@ export default function SourceFields({ doc, onChange, announce }: Props) {
     <div className="field"><label htmlFor="source-accessed">Abrufdatum</label><input id="source-accessed" type="date" value={meta.accessedAt} onChange={event => patch({ accessedAt: event.target.value })} /></div>
     <div className="field"><label htmlFor="source-citation">Eigenes Quellenzitat <span>optional</span></label><textarea id="source-citation" rows={3} value={meta.citation} onChange={event => patch({ citation: event.target.value })} placeholder="Eine vollständig formulierte Zitierweise überschreibt den Vorschlag." /></div>
     <div className="citation-preview"><div><span className="overline">ZITIERVORSCHLAG</span><button className="text-link" onClick={copyCitation}><Copy size={14} /> Kopieren</button></div><textarea aria-label="Quellenzitat zum Kopieren" rows={3} readOnly value={sourceCitation(doc)} /><small>Prüfe die Angaben vor der Verwendung in einer Veröffentlichung.</small></div>
+    <div className="citation-preview short-citation"><div><span className="overline">KURZBELEG IM TEXT</span><button className="text-link" onClick={copyShort}><Copy size={14} /> Kopieren</button></div><input aria-label="Kurzbeleg mit Signatur" readOnly value={shortCitation(doc)} onFocus={event => event.currentTarget.select()} /><small>Mit dieser Signatur verweist du im Text auf das Vollzitat. Sie wird beim Anlegen automatisch vergeben.</small></div>
     <div className="field"><label htmlFor="source-critique">Quellenbeschreibung und Überlieferung</label><textarea id="source-critique" rows={4} value={meta.critique} onChange={event => patch({ critique: event.target.value })} placeholder="Original oder Kopie? Vollständigkeit, Erhaltungszustand, Entstehungssituation und erkennbare Grenzen." /></div>
     <div className="field"><label htmlFor="source-policy">Transkriptionsregeln</label><textarea id="source-policy" rows={3} value={meta.transcriptionPolicy} onChange={event => patch({ transcriptionPolicy: event.target.value })} placeholder="z. B. Zeilenumbrüche und Schreibweise beibehalten; Ergänzungen in [ ], unleserliche Stellen als [unleserlich]." /></div>
   </div>

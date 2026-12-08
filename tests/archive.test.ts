@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import JSZip from 'jszip'
-import { buildBackup, inspectBackup } from '../src/backup'
-import { DEFAULT_FORMAT, type ArchiveDocument } from '../src/storage'
+import { buildBackup, documentText, inspectBackup } from '../src/backup'
+import { DEFAULT_FORMAT, documentDate, documentDateSort, formatExactDate, normalizeAnnotations, type ArchiveDocument } from '../src/storage'
+import { shortCitation, sourceCitation } from '../src/sources'
 import { connectedGroups, validateRelation, yearOf, type Person, type Relation } from '../src/people'
 import type { ResearchTask } from '../src/research'
 
@@ -41,6 +42,31 @@ test('backup contains profiles, relationships, transcripts, original and setting
   assert.equal(restored.relations[0].fromId, anna1.id)
   assert.deepEqual(restored.researchTasks[0].personIds, [anna1.id, anna2.id])
   assert.deepEqual(restored.documentTypes, ['Brief', 'Siegel'])
+})
+
+test('exaktes Datum wird angezeigt, zitiert und sortiert', () => {
+  const dated: ArchiveDocument = { ...document, dateISO: '1881-03-12', dateLabel: '', year: '1881', dateStatus: 'known' }
+  assert.equal(formatExactDate('1881-03-12'), '12.03.1881')
+  assert.equal(formatExactDate('1881-03'), '')
+  assert.equal(documentDate(dated), '12.03.1881')
+  assert.equal(documentDate({ ...dated, dateISO: '' }), '1881')
+  assert.equal(documentDateSort(dated), '1881-03-12')
+  assert.match(documentText(dated), /Datum: 12\.03\.1881/)
+})
+
+test('Bildbereiche werden normalisiert, exportiert und mit Signatur zitiert', () => {
+  assert.deepEqual(normalizeAnnotations(undefined), [])
+  const marks = normalizeAnnotations([
+    { id: 'a1', x: -.2, y: .25, width: .5, height: 1.4, note: 'Name am Rand', createdAt: '2026-01-01' },
+    { id: 'a2', x: .1, y: .1, width: 0, height: .2, note: '' },
+  ])
+  assert.equal(marks.length, 1)
+  assert.deepEqual(marks[0], { id: 'a1', x: 0, y: .25, width: .5, height: 1, note: 'Name am Rand', createdAt: '2026-01-01' })
+  const annotated: ArchiveDocument = { ...document, code: 'SCH-00007', dateISO: '1881-03-12', year: '1881', dateStatus: 'known', assets: [{ ...document.assets[0], annotations: marks }] }
+  assert.match(documentText(annotated), /Bereichsnotizen:\nBereich 1: Name am Rand/)
+  assert.equal(shortCitation(annotated), 'SCH-00007')
+  assert.match(sourceCitation(annotated), /12\.03\.1881/)
+  assert.match(sourceCitation(annotated), /SCH-00007/)
 })
 
 test('backup rejects a changed original', async () => {

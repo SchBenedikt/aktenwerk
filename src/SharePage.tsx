@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Archive, ArrowUpRight, Download, Link2, LoaderCircle, Lock } from 'lucide-react'
 import { CANDIDATE_STATUS } from './projects'
+import { formatExactDate } from './storage'
 import { openSharedProject, sharedFileUrl, type ShareView, type SharedSource } from './share'
 
 const formatDate = (value: string | null) => value ? new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: 'long', year: 'numeric' }).format(new Date(value)) : ''
@@ -8,7 +9,7 @@ const formatSize = (bytes: number) => bytes >= 1048576 ? `${(bytes / 1048576).to
 
 function citationOf(source: SharedSource): string {
   if (source.citation.trim()) return source.citation.trim()
-  return [source.title, source.dateLabel || source.year, source.repository, source.collection, source.reference && `Signatur ${source.reference}`, source.folio, source.sourceUrl, `Aktenwerk ${source.code}`].filter(Boolean).join(', ')
+  return [source.title, formatExactDate(source.dateISO) || source.dateLabel || source.year, source.repository, source.collection, source.reference && `Signatur ${source.reference}`, source.folio, source.sourceUrl, `Aktenwerk ${source.code}`].filter(Boolean).join(', ')
 }
 
 export default function SharePage({ token }: { token: string }) {

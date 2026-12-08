@@ -1,6 +1,6 @@
 import JSZip from 'jszip'
 import type { ArchiveDocument, Asset, IdFormat } from './storage'
-import { restoreDocuments } from './storage'
+import { documentDate, normalizeAnnotations, restoreDocuments } from './storage'
 import type { Person, Relation } from './people'
 import type { ResearchTask } from './research'
 import type { Project } from './projects'
@@ -30,13 +30,16 @@ function csvValue(value: string | number): string {
   return `"${String(value).replaceAll('"', '""')}"`
 }
 export function catalogCsv(docs: ArchiveDocument[]): string {
-  const cols = ['ID', 'Titel', 'Typ', 'Jahr', 'Datierung', 'Datum/Zeitraum', 'Ort', 'Erwähnte Namen', 'Verknüpfte Personen-IDs', 'Schlagwörter', 'Herkunft', 'Original-Signatur', 'Status', 'Dateien', 'Kurzbeschreibung', 'Notizen', 'Erstellt', 'Bearbeitet', 'Aufbewahrungsort', 'Bestand', 'Urheber', 'Blatt/Seite', 'Online-Fundstelle', 'Abrufdatum', 'Quellenzitat', 'Quellenkritik', 'Transkriptionsregeln', 'Geprüfte Abschriften']
-  const rows = docs.map(d => { const meta = sourceDescription(d); return [d.code, d.title, d.kind, d.year, d.dateStatus, d.dateLabel, d.place, d.people.join('; '), (d.personIds || []).join('; '), d.tags.join('; '), d.source, d.reference, d.stage, d.assets.length, d.summary, d.notes, d.createdAt, d.updatedAt, meta.repository, meta.collection, meta.creator, meta.folio, meta.sourceUrl, meta.accessedAt, sourceCitation(d), meta.critique, meta.transcriptionPolicy, d.assets.filter(asset => asset.reviewedAt && asset.transcript.trim()).length] })
+  const cols = ['ID', 'Titel', 'Typ', 'Jahr', 'Genaues Datum', 'Datierung', 'Datum/Zeitraum', 'Ort', 'Erwähnte Namen', 'Verknüpfte Personen-IDs', 'Schlagwörter', 'Herkunft', 'Original-Signatur', 'Status', 'Dateien', 'Kurzbeschreibung', 'Notizen', 'Erstellt', 'Bearbeitet', 'Aufbewahrungsort', 'Bestand', 'Urheber', 'Blatt/Seite', 'Online-Fundstelle', 'Abrufdatum', 'Quellenzitat', 'Quellenkritik', 'Transkriptionsregeln', 'Geprüfte Abschriften']
+  const rows = docs.map(d => { const meta = sourceDescription(d); return [d.code, d.title, d.kind, d.year, d.dateISO || '', d.dateStatus, d.dateLabel, d.place, d.people.join('; '), (d.personIds || []).join('; '), d.tags.join('; '), d.source, d.reference, d.stage, d.assets.length, d.summary, d.notes, d.createdAt, d.updatedAt, meta.repository, meta.collection, meta.creator, meta.folio, meta.sourceUrl, meta.accessedAt, sourceCitation(d), meta.critique, meta.transcriptionPolicy, d.assets.filter(asset => asset.reviewedAt && asset.transcript.trim()).length] })
   return '\uFEFF' + [cols, ...rows].map(row => row.map(csvValue).join(';')).join('\r\n')
 }
 export function documentText(doc: ArchiveDocument): string {
-  const header = `${doc.code} — ${doc.title}\nTyp: ${doc.kind}\nDatum: ${doc.dateStatus === 'unknown' ? 'unbekannt' : doc.dateLabel || doc.year || 'unbekannt'}\nOrt: ${doc.place || 'unbekannt'}\nPersonen: ${doc.people.join(', ') || '—'}\nQuellenzitat: ${sourceCitation(doc)}\nTranskriptionsregeln: ${sourceDescription(doc).transcriptionPolicy || 'Nicht dokumentiert'}\n\n`
-  const pages = doc.assets.map((asset, i) => `SEITE ${i + 1} — ${asset.name}\nPrüfung: ${asset.reviewedAt ? `Am Original geprüft (${asset.reviewedAt.slice(0, 10)})` : 'Noch nicht als geprüft markiert'}\n\n${asset.transcript || '—'}${asset.notes ? `\n\nAnmerkungen: ${asset.notes}` : ''}`).join('\n\n---\n\n')
+  const header = `${doc.code} — ${doc.title}\nTyp: ${doc.kind}\nDatum: ${doc.dateStatus === 'unknown' ? 'unbekannt' : documentDate(doc) || 'unbekannt'}\nOrt: ${doc.place || 'unbekannt'}\nPersonen: ${doc.people.join(', ') || '—'}\nQuellenzitat: ${sourceCitation(doc)}\nTranskriptionsregeln: ${sourceDescription(doc).transcriptionPolicy || 'Nicht dokumentiert'}\n\n`
+  const pages = doc.assets.map((asset, i) => {
+    const marks = (asset.annotations || []).map((annotation, index) => `Bereich ${index + 1}: ${annotation.note.trim() || 'ohne Notiz'}`).join('\n')
+    return `SEITE ${i + 1} — ${asset.name}\nPrüfung: ${asset.reviewedAt ? `Am Original geprüft (${asset.reviewedAt.slice(0, 10)})` : 'Noch nicht als geprüft markiert'}\n\n${asset.transcript || '—'}${asset.notes ? `\n\nAnmerkungen: ${asset.notes}` : ''}${marks ? `\n\nBereichsnotizen:\n${marks}` : ''}`
+  }).join('\n\n---\n\n')
   const legacy = !doc.assets.length && doc.transcript ? doc.transcript : ''
   return header + (pages || legacy || 'Kein Transkript vorhanden.') + `\n\nDOKUMENTNOTIZEN\n${doc.notes || '—'}\n`
 }
@@ -164,7 +167,7 @@ export async function inspectBackup(file: File, progress?: (value: number) => vo
       if (!zipped) throw new Error(`Datei ${asset.name} fehlt im Backup.`)
       const blob = new Blob([await zipped.async('blob')], { type: asset.type })
       if (asset.sha256 && await sha256(blob) !== asset.sha256) throw new Error(`Prüfsumme für ${asset.name} stimmt nicht.`)
-      assets.push({ ...asset, blob, transcript: asset.transcript ?? (index === 0 ? item.transcript || '' : ''), ocrText: asset.ocrText ?? (index === 0 ? item.ocrText || '' : ''), notes: asset.notes || '' })
+      assets.push({ ...asset, blob, transcript: asset.transcript ?? (index === 0 ? item.transcript || '' : ''), ocrText: asset.ocrText ?? (index === 0 ? item.ocrText || '' : ''), notes: asset.notes || '', annotations: normalizeAnnotations(asset.annotations) })
       processed++
       progress?.(count ? Math.round(processed / count * 100) : 100)
     }

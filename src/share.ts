@@ -45,6 +45,7 @@ export type SharedSource = {
   title: string
   kind: string
   year: string
+  dateISO?: string
   dateLabel: string
   dateStatus: string
   reference: string

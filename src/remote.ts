@@ -1,5 +1,5 @@
 import type { ArchiveDocument, Asset, IdFormat, PdfCopy } from './storage'
-import { DEFAULT_FORMAT, DEFAULT_TYPES, formatCode, parseDocumentNumber, validateIdFormat } from './storage'
+import { DEFAULT_FORMAT, DEFAULT_TYPES, formatCode, normalizeAnnotations, parseDocumentNumber, validateIdFormat } from './storage'
 import type { Person, Relation } from './people'
 import { normalizePerson, validateRelation } from './people'
 import type { ResearchTask } from './research'
@@ -18,7 +18,7 @@ async function loadDocuments(manifest: Manifest): Promise<ArchiveDocument[]> {
   return manifest.documents.map(doc => ({
     ...doc,
     personIds: doc.personIds || [],
-    assets: doc.assets.map(asset => ({ ...asset, blob: new Blob([], { type: asset.type || 'application/octet-stream' }), remote: true, remoteUrl: remoteAssetUrl(doc.id, asset), transcript: asset.transcript || '', ocrText: asset.ocrText || '', notes: asset.notes || '' })),
+    assets: doc.assets.map(asset => ({ ...asset, blob: new Blob([], { type: asset.type || 'application/octet-stream' }), remote: true, remoteUrl: remoteAssetUrl(doc.id, asset), transcript: asset.transcript || '', ocrText: asset.ocrText || '', notes: asset.notes || '', annotations: normalizeAnnotations(asset.annotations) })),
     pdfCopy: doc.pdfCopy ? { ...doc.pdfCopy, remoteUrl: remotePdfUrl(doc.id) } : undefined,
     dateStatus: doc.dateStatus || (doc.year || doc.dateLabel ? 'known' : 'unknown'),
   })).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -139,7 +139,7 @@ export async function remoteLoadArchive(): Promise<{ documents: ArchiveDocument[
 export async function remoteGetIdFormat(): Promise<IdFormat> { return (await snapshot()).manifest.idFormat || DEFAULT_FORMAT }
 export async function remoteGetDocumentTypes(): Promise<string[]> { return (await snapshot()).manifest.documentTypes || DEFAULT_TYPES }
 function assetFromFile(file: File): Asset {
-  return { id: newId(), name: file.name, type: file.type || 'application/octet-stream', size: file.size, blob: file, transcript: '', ocrText: '', notes: '' }
+  return { id: newId(), name: file.name, type: file.type || 'application/octet-stream', size: file.size, blob: file, transcript: '', ocrText: '', notes: '', annotations: [] }
 }
 export async function remoteCreateDocument(files: File[], values: Partial<ArchiveDocument>, onProgress?: (label: string) => void): Promise<ArchiveDocument> {
   const { manifest, etag } = await snapshot()
@@ -153,7 +153,7 @@ export async function remoteCreateDocument(files: File[], values: Partial<Archiv
   const doc: ArchiveDocument = {
     id: newId(), number, code,
     title, kind: values.kind || 'Sonstiges',
-    dateLabel: values.dateLabel || '', year: values.year || '', dateStatus: values.dateStatus || (values.year ? 'known' : 'unknown'),
+    dateISO: values.dateISO || '', dateLabel: values.dateLabel || '', year: values.year || '', dateStatus: values.dateStatus || (values.year ? 'known' : 'unknown'),
     place: values.place || '', people: values.people || [], personIds: values.personIds || [], tags: values.tags || [], source: values.source || '', reference: values.reference || '',
     summary: values.summary || '', notes: values.notes || '', transcript: '', ocrText: '', stage: 'captured',
     description: values.description,

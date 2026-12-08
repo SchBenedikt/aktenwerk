@@ -254,6 +254,7 @@ function sourceOf(document: Record<string, unknown>, includeAssets: boolean): Sh
     title: String(document.title || ''),
     kind: String(document.kind || ''),
     year: String(document.year || ''),
+    dateISO: String(document.dateISO || ''),
     dateLabel: String(document.dateLabel || ''),
     dateStatus: String(document.dateStatus || ''),
     reference: String(document.reference || ''),

@@ -1,4 +1,5 @@
 import type { ArchiveDocument, SourceDescription } from './storage'
+import { documentDate } from './storage'
 import type { ResearchTask } from './research'
 
 export function sourceDescription(doc: ArchiveDocument): SourceDescription {
@@ -8,10 +9,12 @@ export function sourceDescription(doc: ArchiveDocument): SourceDescription {
 export function sourceCitation(doc: ArchiveDocument): string {
   const meta = sourceDescription(doc)
   if (meta.citation.trim()) return meta.citation.trim()
-  return [meta.creator, doc.title, doc.dateStatus === 'unknown' ? 'ohne Datierung' : doc.dateLabel || doc.year,
+  return [meta.creator, doc.title, doc.dateStatus === 'unknown' ? 'ohne Datierung' : documentDate(doc),
     meta.repository || doc.source, meta.collection, doc.reference && `Signatur ${doc.reference}`, meta.folio,
     meta.sourceUrl, meta.accessedAt && `abgerufen am ${meta.accessedAt}`, `Aktenwerk ${doc.code}`].filter(Boolean).join(', ') + '.'
 }
+
+export function shortCitation(doc: ArchiveDocument): string { return doc.code }
 
 export function sourceGaps(doc: ArchiveDocument): string[] {
   const meta = sourceDescription(doc)
