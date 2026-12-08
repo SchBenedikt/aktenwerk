@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   Archive, ArrowDownToLine, ArrowLeft, ArrowRight, BookOpenText, CalendarDays, Camera,
   Check, CheckCircle2, ChevronLeft, ChevronRight, CircleHelp, Contrast, Download,
-  FileImage, FileText, FolderOpen, GripVertical, ImagePlus, Info,
+  FileImage, FileText, FolderKanban, FolderOpen, GripVertical, ImagePlus, Info,
   LayoutDashboard, LoaderCircle, MapPin, Monitor, Moon, Plus, RotateCw, ScanText, Search,
   ListTodo, Settings2, Sun, SwitchCamera, Trash2, UploadCloud, UsersRound, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
@@ -16,7 +16,7 @@ import { embeddedJpeg, isRawFile } from './raw'
 import { assetDownload, assetPreview } from './preview'
 import { applyBackup, buildBackup, downloadFile, exportBackup, exportCatalog, exportOriginalsZip, exportText, inspectBackup } from './backup'
 import type { BackupPreview } from './backup'
-import { archiveStatus, importWebDav, remoteAddRelation, remoteCreatePerson, remoteCreateResearchTask, remoteDeletePerson, remoteDeleteRelation, remoteDeleteResearchTask, remoteEnsurePdfCopy, remoteGetRevision, remoteHydrateDocuments, remoteListPeople, remoteListResearchTasks, remoteLoadArchive, remoteLoadAsset, remoteSavePerson, remoteSaveResearchTask, saveBackup } from './remote'
+import { archiveStatus, importWebDav, remoteAddRelation, remoteCreatePerson, remoteCreateProject, remoteCreateResearchTask, remoteDeletePerson, remoteDeleteProject, remoteDeleteRelation, remoteDeleteResearchTask, remoteEnsurePdfCopy, remoteGetRevision, remoteHydrateDocuments, remoteListPeople, remoteListProjects, remoteListResearchTasks, remoteLoadArchive, remoteLoadAsset, remoteSavePerson, remoteSaveProject, remoteSaveResearchTask, saveBackup } from './remote'
 import type { ArchiveStatus } from './remote'
 import { htrConnect, htrDisconnect, htrJob, htrStart, htrStatus } from './htr'
 import type { HtrStatus } from './htr'
@@ -27,14 +27,16 @@ import SourceCatalog from './SourceCatalog'
 import SourceFields from './SourceFields'
 import { createSaveScheduler, type SaveScheduler } from './scheduler'
 import type { ResearchTask } from './research'
+import type { Project } from './projects'
 import { blobSha256 } from './identity'
 import type { ThemeChoice } from './theme'
 import { applyTheme, initTheme, readThemeChoice, storeThemeChoice, themeLabel } from './theme'
 
 const PeoplePage = lazy(() => import('./PeoplePage'))
 const ResearchPage = lazy(() => import('./ResearchPage'))
+const ProjectsPage = lazy(() => import('./ProjectsPage'))
 
-type Page = 'overview' | 'archive' | 'detail' | 'people' | 'register' | 'research' | 'settings'
+type Page = 'overview' | 'archive' | 'detail' | 'people' | 'register' | 'research' | 'projects' | 'settings'
 type DetailTab = 'transcript' | 'metadata'
 type ImportMode = 'one' | 'separate'
 type PendingSave = { type: 'document'; value: ArchiveDocument } | { type: 'person'; value: Person }
@@ -125,6 +127,8 @@ export default function App() {
   const [relations, setRelations] = useState<Relation[]>([])
   const [researchTasks, setResearchTasks] = useState<ResearchTask[]>([])
   const researchRef = useRef<ResearchTask[]>([])
+  const [projects, setProjects] = useState<Project[]>([])
+  const projectsRef = useRef<Project[]>([])
   const [kinds, setKinds] = useState<string[]>(DEFAULT_TYPES)
   const [newKind, setNewKind] = useState('')
   const [editingKind, setEditingKind] = useState<string | null>(null)
@@ -168,8 +172,10 @@ export default function App() {
   const remoteRevision = useRef('')
   const refreshInProgress = useRef(false)
   const researchDirtyRef = useRef(false)
+  const projectDirtyRef = useRef(false)
   const missingAssetsNotice = useRef('')
   const reportResearchDirty = useCallback((dirty: boolean) => { researchDirtyRef.current = dirty }, [])
+  const reportProjectDirty = useCallback((dirty: boolean) => { projectDirtyRef.current = dirty }, [])
   const selected = useMemo(() => docs.find(doc => doc.id === selectedId) || null, [docs, selectedId])
   useEffect(() => { window.scrollTo(0, 0) }, [page])
   useEffect(() => initTheme(), [])
@@ -179,6 +185,7 @@ export default function App() {
 
   function setPage(next: Page): boolean {
     if (next !== pageRef.current && pageRef.current === 'research' && researchDirtyRef.current && !window.confirm('Diese Forschungsakte enthält ungespeicherte Änderungen. Änderungen verwerfen?')) return false
+    if (next !== pageRef.current && pageRef.current === 'projects' && projectDirtyRef.current && !window.confirm('Dieses Projekt enthält ungespeicherte Änderungen. Änderungen verwerfen?')) return false
     pageRef.current = next
     setPageState(next)
     return true
@@ -189,7 +196,7 @@ export default function App() {
   }
   useEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
-      if (saveStateRef.current !== 'saved' || researchDirtyRef.current) { event.preventDefault(); event.returnValue = '' }
+      if (saveStateRef.current !== 'saved' || researchDirtyRef.current || projectDirtyRef.current) { event.preventDefault(); event.returnValue = '' }
     }
     const flush = () => { if (document.visibilityState === 'hidden') void scheduler.current?.flush() }
     window.addEventListener('beforeunload', guard)
@@ -221,11 +228,12 @@ export default function App() {
   }, [])
   async function loadRemote(protectEdits = false) {
     const archive = await remoteLoadArchive()
-    if (protectEdits && (saveStateRef.current !== 'saved' || researchDirtyRef.current)) return
+    if (protectEdits && (saveStateRef.current !== 'saved' || researchDirtyRef.current || projectDirtyRef.current)) return
     setArchiveError(''); setArchiveLoaded(true)
     assignDocs(archive.documents); setIdFormat(archive.idFormat); setFormatDraft(archive.idFormat); setKinds(archive.documentTypes)
     peopleRef.current = archive.people; setPeople(archive.people); setRelations(archive.relations)
     researchRef.current = archive.researchTasks; setResearchTasks(archive.researchTasks)
+    projectsRef.current = archive.projects; setProjects(archive.projects)
     remoteRevision.current = archive.revision
     const missing = archive.documents.flatMap(doc => doc.assets.filter(asset => asset.missing).map(asset => `${doc.code}/${asset.id}`))
     const missingKey = missing.join('|')
@@ -247,7 +255,7 @@ export default function App() {
       }
     }
     const peopleData = await remoteListPeople()
-    const backup = await buildBackup(remoteDocs, await getIdFormat(), undefined, await getDocumentTypes(), peopleData.people, peopleData.relations, await remoteListResearchTasks())
+    const backup = await buildBackup(remoteDocs, await getIdFormat(), undefined, await getDocumentTypes(), peopleData.people, peopleData.relations, await remoteListResearchTasks(), await remoteListProjects())
     await saveBackup(backup)
     await removeLegacyArchive()
     setLegacy(null)
@@ -266,7 +274,7 @@ export default function App() {
     if (!ready || !davStatus.connected) return
     let active = true
     const synchronize = async () => {
-      if (!active || document.visibilityState !== 'visible' || saveStateRef.current !== 'saved' || refreshInProgress.current || busy || htrBusy || settingsDraftDirty || (page === 'research' && researchDirtyRef.current)) return
+      if (!active || document.visibilityState !== 'visible' || saveStateRef.current !== 'saved' || refreshInProgress.current || busy || htrBusy || settingsDraftDirty || (page === 'research' && researchDirtyRef.current) || (page === 'projects' && projectDirtyRef.current)) return
       try {
         const revision = await remoteGetRevision()
         setArchiveError('')
@@ -300,6 +308,7 @@ export default function App() {
   async function refresh() { assignDocs(await listDocuments()) }
   async function refreshPeople() { const data = await remoteListPeople(); peopleRef.current = data.people; setPeople(data.people); setRelations(data.relations) }
   async function refreshResearch() { const tasks = await remoteListResearchTasks(); researchRef.current = tasks; setResearchTasks(tasks) }
+  async function refreshProjects() { const list = await remoteListProjects(); projectsRef.current = list; setProjects(list) }
   function openDoc(doc: ArchiveDocument, tab: DetailTab = 'transcript') {
     if (!setPage('detail')) return
     setPeopleInput(doc.people.join(', ')); setTagsInput(doc.tags.join(', '))
@@ -360,7 +369,7 @@ export default function App() {
   }
   async function handleDelete(doc: ArchiveDocument) {
     if (!window.confirm(`${doc.code} einschließlich aller Dateien und Abschriften endgültig löschen?`)) return
-    try { await flushChanges(); await deleteDocument(doc.id); await refresh(); await refreshResearch(); setSelectedId(null); setPage('archive'); announce(`${doc.code} wurde gelöscht.`) }
+    try { await flushChanges(); await deleteDocument(doc.id); await refresh(); await refreshResearch(); await refreshProjects(); setSelectedId(null); setPage('archive'); announce(`${doc.code} wurde gelöscht.`) }
     catch (e) { announce(`Löschen fehlgeschlagen: ${(e as Error).message}`) }
   }
   async function handleAddPages(files: FileList | null) {
@@ -458,7 +467,7 @@ export default function App() {
   }
   async function handleExport() {
     setBusy(true); setProgress(0)
-    try { await flushChanges(); const complete = await remoteHydrateDocuments(docsRef.current, value => setProgress(Math.round(value * 70))); await exportBackup(complete, idFormat, value => setProgress(70 + Math.round(value * .3)), kinds, peopleRef.current, relations, researchRef.current); announce('Vollständiges Backup wurde heruntergeladen.') }
+    try { await flushChanges(); const complete = await remoteHydrateDocuments(docsRef.current, value => setProgress(Math.round(value * 70))); await exportBackup(complete, idFormat, value => setProgress(70 + Math.round(value * .3)), kinds, peopleRef.current, relations, researchRef.current, projectsRef.current); announce('Vollständiges Backup wurde heruntergeladen.') }
     catch (e) { announce(`Export fehlgeschlagen: ${(e as Error).message}`) }
     finally { setBusy(false) }
   }
@@ -498,7 +507,7 @@ export default function App() {
     try {
       await flushChanges()
       const complete = await remoteHydrateDocuments(docsRef.current, value => setProgress(Math.round(value * 70)))
-      const blob = await buildBackup(complete, idFormat, value => setProgress(70 + Math.round(value * .3)), kinds, peopleRef.current, relations, researchRef.current)
+      const blob = await buildBackup(complete, idFormat, value => setProgress(70 + Math.round(value * .3)), kinds, peopleRef.current, relations, researchRef.current, projectsRef.current)
       const saved = await saveBackup(blob)
       announce(`Vollbackup in der lokalen Datenbank gespeichert: ${saved.path}`)
     } catch (e) { announce(`Server-Backup fehlgeschlagen: ${(e as Error).message}`) }
@@ -517,7 +526,7 @@ export default function App() {
     try {
       await flushChanges()
       const result = await applyBackup(pendingBackup)
-      await refresh(); await refreshPeople(); await refreshResearch(); const format = await getIdFormat(); setIdFormat(format); setFormatDraft(format); setKinds(await getDocumentTypes())
+      await refresh(); await refreshPeople(); await refreshResearch(); await refreshProjects(); const format = await getIdFormat(); setIdFormat(format); setFormatDraft(format); setKinds(await getDocumentTypes())
       setPendingBackup(null)
       announce(`Importiert: ${result.added} neu, ${result.replaced} aktualisiert${result.renumbered ? `, ${result.renumbered} neu nummeriert` : ''}.`)
     } catch (e) { announce(`Import fehlgeschlagen: ${(e as Error).message}`) }
@@ -606,6 +615,22 @@ export default function App() {
     await remoteDeleteResearchTask(id)
     await refreshResearch()
   }
+  async function createProject(name: string, question: string) {
+    await flushChanges()
+    const project = await remoteCreateProject(name, question)
+    await refreshProjects()
+    return project
+  }
+  async function saveProject(project: Project) {
+    await flushChanges()
+    await remoteSaveProject(project)
+    await refreshProjects()
+  }
+  async function deleteProject(id: string) {
+    await flushChanges()
+    await remoteDeleteProject(id)
+    await refreshProjects()
+  }
   function linkDocument(doc: ArchiveDocument, personId: string, linked: boolean) {
     mutate(doc.id, { personIds: linked ? Array.from(new Set([...(doc.personIds || []), personId])) : (doc.personIds || []).filter(id => id !== personId) })
   }
@@ -618,6 +643,7 @@ export default function App() {
         <button className={page === 'overview' ? 'active' : ''} onClick={() => setPage('overview')}><LayoutDashboard size={18} /> Arbeitsplatz</button>
         <button className={page === 'archive' || page === 'detail' ? 'active' : ''} onClick={() => setPage('archive')}><FolderOpen size={18} /> Quellenkatalog <span className="nav-count">{archiveLoaded ? docs.length : '—'}</span></button>
         <button className={page === 'people' ? 'active' : ''} onClick={() => setPage('people')}><UsersRound size={18} /> Personen <span className="nav-count">{archiveLoaded ? people.length : '—'}</span></button>
+        <button className={page === 'projects' ? 'active' : ''} onClick={() => setPage('projects')}><FolderKanban size={18} /> Projekte <span className="nav-count">{archiveLoaded ? projects.length : '—'}</span></button>
         <button className={page === 'research' ? 'active' : ''} onClick={() => setPage('research')}><ListTodo size={18} /> Forschung <span className="nav-count">{researchTasks.filter(task => task.status !== 'answered').length}</span></button>
         <button className={page === 'register' ? 'active' : ''} onClick={() => setPage('register')}><BookOpenText size={18} /> Register & Aufgaben</button>
       </nav>
@@ -626,13 +652,14 @@ export default function App() {
       <nav className="bottom-nav"><button className={page === 'settings' ? 'active' : ''} onClick={() => setPage('settings')}><Settings2 size={18} /> Archiv & Export</button></nav>
     </aside>
     <main className="main">
-      <header className="topbar"><div className="mobile-brand"><Archive size={19} /> aktenwerk.</div><div className="breadcrumb">FORSCHUNGSARCHIV <span>/</span> {page === 'overview' ? 'Arbeitsplatz' : page === 'archive' ? 'Quellenkatalog' : page === 'detail' ? selected?.code : page === 'people' ? 'Personen' : page === 'research' ? 'Forschung' : page === 'register' ? 'Register & Aufgaben' : 'Archiv & Export'}</div><div className="topbar-actions"><div className={`global-save ${saveState}`} role="status">{saveState === 'saving' ? <><LoaderCircle size={14} className="spin" /> Speichere …</> : saveState === 'error' ? <button onClick={() => void scheduler.current!.flush()}>Speichern erneut versuchen</button> : <><CheckCircle2 size={14} /> Gespeichert</>}</div><button className="top-search" title="Archivsuche (Strg/⌘ + K)" onClick={() => { setPage('archive'); setTimeout(() => document.getElementById('archive-search')?.focus(), 50) }}><Search size={18} /><span>Suche</span></button><button className="icon-btn theme-toggle" onClick={cycleTheme} aria-label={`Darstellung: ${themeLabel(theme)} – wechseln`} title={`Darstellung: ${themeLabel(theme)}${theme === 'auto' ? ' (System)' : ''} – klicken zum Umschalten`}>{theme === 'auto' ? <Monitor size={17} /> : theme === 'dark' ? <Moon size={17} /> : <Sun size={17} />}</button><button className="top-add" disabled={!davStatus.connected} onClick={() => setShowImport(true)}><Plus size={17} /> Erfassen</button></div></header>
+      <header className="topbar"><div className="mobile-brand"><Archive size={19} /> aktenwerk.</div><div className="breadcrumb">FORSCHUNGSARCHIV <span>/</span> {page === 'overview' ? 'Arbeitsplatz' : page === 'archive' ? 'Quellenkatalog' : page === 'detail' ? selected?.code : page === 'people' ? 'Personen' : page === 'projects' ? 'Projekte' : page === 'research' ? 'Forschung' : page === 'register' ? 'Register & Aufgaben' : 'Archiv & Export'}</div><div className="topbar-actions"><div className={`global-save ${saveState}`} role="status">{saveState === 'saving' ? <><LoaderCircle size={14} className="spin" /> Speichere …</> : saveState === 'error' ? <button onClick={() => void scheduler.current!.flush()}>Speichern erneut versuchen</button> : <><CheckCircle2 size={14} /> Gespeichert</>}</div><button className="top-search" title="Archivsuche (Strg/⌘ + K)" onClick={() => { setPage('archive'); setTimeout(() => document.getElementById('archive-search')?.focus(), 50) }}><Search size={18} /><span>Suche</span></button><button className="icon-btn theme-toggle" onClick={cycleTheme} aria-label={`Darstellung: ${themeLabel(theme)} – wechseln`} title={`Darstellung: ${themeLabel(theme)}${theme === 'auto' ? ' (System)' : ''} – klicken zum Umschalten`}>{theme === 'auto' ? <Monitor size={17} /> : theme === 'dark' ? <Moon size={17} /> : <Sun size={17} />}</button><button className="top-add" disabled={!davStatus.connected} onClick={() => setShowImport(true)}><Plus size={17} /> Erfassen</button></div></header>
       {archiveError && archiveLoaded && <div className="connection-notice" role="alert"><CircleHelp size={17} /><span>Archivverbindung gestört. Angezeigte Daten können veraltet sein. {archiveError}</span><button className="text-link" disabled={busy} onClick={retryArchive}>Erneut verbinden</button></div>}
       <Suspense fallback={<div className="loading"><LoaderCircle className="spin" /> Ansicht wird geöffnet …</div>}>{!ready ? <div className="loading"><LoaderCircle className="spin" /> Archiv wird geöffnet …</div>
         : !davStatus.connected ? <div className="content setup-page"><h1>Archiv nicht erreichbar.</h1><p>{archiveError || 'Bitte die Archiv-API prüfen und die Seite neu laden.'}</p><button className="primary-btn" onClick={() => window.location.reload()}>Erneut versuchen</button></div>
         : archiveError && !archiveLoaded && page !== 'settings' ? <div className="content archive-unavailable"><div className="panel"><CircleHelp size={32} /><span className="overline accent">ARCHIVVERBINDUNG</span><h1>Der Bestand ist gerade nicht erreichbar.</h1><p>Die Anwendung läuft. Der verbundene Archivspeicher konnte nicht gelesen werden. Nach erfolgreicher Wiederverbindung wird dein Bestand hier geladen.</p><div className="method-note" role="alert">{archiveError}</div><div className="settings-actions"><button className="primary-btn" disabled={busy} onClick={retryArchive}>{busy ? <LoaderCircle size={16} className="spin" /> : <RotateCw size={16} />} Erneut verbinden</button><button className="secondary-btn" onClick={() => setPage('settings')}>Speicherverbindung anzeigen</button></div><small>Bei geöffnetem Fenster wird die Verbindung alle 15 Sekunden erneut geprüft.</small></div></div>
         : page === 'overview' ? <WorkspacePage docs={docs} tasks={researchTasks} peopleCount={people.length} openSource={openDoc} openResearch={id => { setSelectedResearchId(id || null); setPage('research') }} openCatalog={() => setPage('archive')} capture={() => setShowImport(true)} />
           : page === 'people' ? <PeoplePage people={people} relations={relations} docs={docs} createPerson={createPerson} changePerson={changePerson} deletePerson={deletePerson} addRelation={addRelation} deleteRelation={deleteRelation} linkDocument={linkDocument} openDocument={openDoc} announce={announce} saveState={saveState} />
+          : page === 'projects' ? <ProjectsPage projects={projects} docs={docs} createProject={createProject} saveProject={saveProject} deleteProject={deleteProject} openDocument={openDoc} announce={announce} onDirtyChange={reportProjectDirty} />
           : page === 'research' ? <ResearchPage initialTaskId={selectedResearchId} tasks={researchTasks} people={people} docs={docs} createTask={createResearchTask} saveTask={saveResearchTask} deleteTask={deleteResearchTask} openDocument={openDoc} announce={announce} onDirtyChange={reportResearchDirty} />
           : page === 'archive' ? <SourceCatalog docs={docs} kinds={kinds} query={query} setQuery={setQuery} openSource={openDoc} capture={() => setShowImport(true)} />
               : page === 'register' ? <RegisterPage docs={docs} openDoc={openDoc} />
@@ -643,7 +670,7 @@ export default function App() {
     {davStatus.connected && showImport && <ImportModal kinds={kinds} busy={busy} status={createProgress} onClose={() => setShowImport(false)} onCreate={handleCreate} />}
     {pendingBackup && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setPendingBackup(null) }}><div className="restore-modal" role="dialog" aria-modal="true" aria-labelledby="restore-title"><div className="modal-head"><div><span className="overline accent">BACKUP PRÜFEN</span><h2 id="restore-title">Archiv importieren</h2></div><button className="icon-btn" onClick={() => setPendingBackup(null)} aria-label="Schließen"><X size={20} /></button></div><div className="modal-body"><div className="restore-summary"><div><strong>{pendingBackup.documents.length}</strong><span>Dokumente</span></div><div><strong>{pendingBackup.documents.reduce((n, d) => n + d.assets.length, 0)}</strong><span>Dateien</span></div><div><strong>{fileSize(pendingBackup.size)}</strong><span>Backupgröße</span></div></div><p>{pendingBackup.people.length} Steckbriefe, {pendingBackup.relations.length} Beziehungen und {pendingBackup.researchTasks.length} Forschungsfragen enthalten.</p><p>Backup vom {formatDate(pendingBackup.exportedAt)}. Vorhandene Dokumente mit derselben internen ID werden aktualisiert. Andere Einträge bleiben erhalten. Bei Nummernkonflikten erhält ein importiertes Dokument eine freie Nummer.</p><p>Die Originaldateien wurden anhand ihrer Prüfsummen geprüft, sofern das Backup solche enthält.</p></div><div className="modal-footer"><button className="plain-btn" onClick={() => setPendingBackup(null)}>Abbrechen</button><button className="primary-btn" disabled={busy} onClick={handleApplyBackup}>{busy ? <LoaderCircle className="spin" size={17} /> : <UploadCloud size={17} />} Import starten</button></div></div></div>}
     {toast && <div className="toast" role="status"><Info size={17} />{toast}<button onClick={() => setToast('')} aria-label="Hinweis schließen"><X size={15} /></button></div>}
-    <div className="mobile-nav"><button className={page === 'overview' ? 'active' : ''} onClick={() => setPage('overview')}><LayoutDashboard size={20} />Arbeitsplatz</button><button className={page === 'archive' || page === 'detail' ? 'active' : ''} onClick={() => setPage('archive')}><FolderOpen size={20} />Quellen</button><button className="mobile-add" disabled={!davStatus.connected} onClick={() => setShowImport(true)} aria-label="Erfassen"><Plus size={22} /></button><button className={page === 'people' ? 'active' : ''} onClick={() => setPage('people')}><UsersRound size={20} />Personen</button><button className={page === 'research' ? 'active' : ''} onClick={() => setPage('research')}><ListTodo size={20} />Forschung</button><button className={page === 'settings' ? 'active' : ''} onClick={() => setPage('settings')}><Settings2 size={20} />Mehr</button></div>
+    <div className="mobile-nav"><button className={page === 'overview' ? 'active' : ''} onClick={() => setPage('overview')}><LayoutDashboard size={20} />Arbeitsplatz</button><button className={page === 'archive' || page === 'detail' ? 'active' : ''} onClick={() => setPage('archive')}><FolderOpen size={20} />Quellen</button><button className="mobile-add" disabled={!davStatus.connected} onClick={() => setShowImport(true)} aria-label="Erfassen"><Plus size={22} /></button><button className={page === 'people' ? 'active' : ''} onClick={() => setPage('people')}><UsersRound size={20} />Personen</button><button className={page === 'projects' ? 'active' : ''} onClick={() => setPage('projects')}><FolderKanban size={20} />Projekte</button><button className={page === 'research' ? 'active' : ''} onClick={() => setPage('research')}><ListTodo size={20} />Forschung</button><button className={page === 'settings' ? 'active' : ''} onClick={() => setPage('settings')}><Settings2 size={20} />Mehr</button></div>
   </div>
 }
 

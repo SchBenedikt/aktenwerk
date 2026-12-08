@@ -27,6 +27,10 @@ const person = {
 }
 const relation = { id: 'relation-1', fromId: 'person-1', toId: 'person-1', type: 'parent', note: '', documentIds: ['doc-1'], createdAt: now }
 const task = { id: 'task-1', title: 'Wer war Anna?', question: '', status: 'open', priority: 'normal', personIds: ['person-1'], documentIds: ['doc-1'], nextStep: '', finding: '', sourceAssessments: [], createdAt: now, updatedAt: now }
+const project = {
+  id: 'project-1', code: 'PJ-0001', name: 'Herkunft der Familie', question: 'Woher stammt Anna?', note: '', createdAt: now, updatedAt: now,
+  candidates: [{ id: 'candidate-1', title: 'Taufregister 1881', kind: 'Kirchenbuch', repository: 'Pfarrarchiv', reference: 'KB 12', url: '', note: 'Noch nicht erfasst', status: 'idea', documentId: '', createdAt: now, updatedAt: now }],
+}
 
 function splitArchive() {
   const records = {
@@ -87,11 +91,15 @@ test('lokale Datenbank speichert Archiv, Dateien, Backups und importiert WebDAV 
     assert.equal(await (await fetch(assetPath)).text(), 'test-image')
     assert.equal((await fetch(`${base}/api/archive/pdf?doc=doc-1`, { method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, body: '%PDF-test' })).status, 200)
 
-    const changed = { ...snapshot.manifest, sequence: 1, documents: [document] }
+    const changed = { ...snapshot.manifest, sequence: 1, documents: [document], projectSequence: 1, projects: [project] }
     assert.equal((await fetch(`${base}/api/archive/snapshot`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'If-Match': snapshot.etag }, body: JSON.stringify(changed) })).status, 200)
     const stale = await fetch(`${base}/api/archive/snapshot`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'If-Match': snapshot.etag }, body: JSON.stringify(changed) })
     assert.equal(stale.status, 400)
     assert.match((await stale.json() as { error: string }).error, /anderen Tab/)
+    const afterSave = await (await fetch(`${base}/api/archive/status`)).json() as { database: { projects: number } }
+    assert.equal(afterSave.database.projects, 1)
+    const storedProject = await (await fetch(`${base}/api/archive/snapshot`)).json() as { manifest: { projects: Array<{ candidates: Array<{ title: string }> }> } }
+    assert.equal(storedProject.manifest.projects[0].candidates[0].title, 'Taufregister 1881')
 
     const zip = new JSZip()
     zip.file('manifest.json', JSON.stringify({ format: 'aktenwerk', version: 3 }))

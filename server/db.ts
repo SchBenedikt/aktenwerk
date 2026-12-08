@@ -15,6 +15,8 @@ export type ArchiveManifest = {
   people: Array<{ id: string; [key: string]: unknown }>
   relations: Array<{ id: string; [key: string]: unknown }>
   researchTasks: Array<{ id: string; [key: string]: unknown }>
+  projectSequence: number
+  projects: Array<{ id: string; [key: string]: unknown }>
 }
 type DbRow = { data: Uint8Array }
 type Migration = { version: number; name: string; sql: string }
@@ -28,7 +30,7 @@ export function initialManifest(): ArchiveManifest {
     format: 'aktenwerk-webdav', version: 2,
     idFormat: { prefix: 'AF', separator: '-', padding: 5, nextNumber: 1 },
     documentTypes: ['Brief', 'Urkunde', 'Foto', 'Tagebuch', 'Postkarte', 'Zeitung', 'Notiz', 'Sonstiges'],
-    sequence: 0, documents: [], personSequence: 0, people: [], relations: [], researchTasks: [],
+    sequence: 0, documents: [], personSequence: 0, people: [], relations: [], researchTasks: [], projectSequence: 0, projects: [],
   }
 }
 
@@ -227,6 +229,7 @@ export type DatabaseStats = {
   people: number
   relations: number
   researchTasks: number
+  projects: number
   files: number
   fileBytes: number
   backups: number
@@ -245,6 +248,7 @@ export async function stats(): Promise<DatabaseStats> {
     people: snapshot.manifest.people.length,
     relations: snapshot.manifest.relations.length,
     researchTasks: snapshot.manifest.researchTasks.length,
+    projects: (snapshot.manifest.projects || []).length,
     files: Number(files?.count || 0),
     fileBytes: Number(files?.bytes || 0),
     backups: Number(backups?.count || 0),
@@ -254,7 +258,7 @@ export async function stats(): Promise<DatabaseStats> {
 
 export async function hasContent(): Promise<boolean> {
   const snapshot = await readSnapshot()
-  return snapshot.manifest.documents.length > 0 || snapshot.manifest.people.length > 0 || snapshot.manifest.relations.length > 0 || snapshot.manifest.researchTasks.length > 0
+  return snapshot.manifest.documents.length > 0 || snapshot.manifest.people.length > 0 || snapshot.manifest.relations.length > 0 || snapshot.manifest.researchTasks.length > 0 || (snapshot.manifest.projects || []).length > 0
 }
 
 export type ImportedFile = { path: string; data: Buffer }

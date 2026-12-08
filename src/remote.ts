@@ -4,13 +4,15 @@ import type { Person, Relation } from './people'
 import { normalizePerson, validateRelation } from './people'
 import type { ResearchTask } from './research'
 import { normalizeResearchTask, researchSort } from './research'
+import type { Project, SourceCandidate } from './projects'
+import { linkCandidate, normalizeCandidate, normalizeProject } from './projects'
 import { newId } from './identity'
 import { createAccessPdf } from './pdf'
 
 type StoredAsset = Omit<Asset, 'blob' | 'remote' | 'remoteUrl' | 'missing' | 'forceUpload'>
 type StoredPdfCopy = Omit<PdfCopy, 'blob' | 'remoteUrl'>
 type StoredDocument = Omit<ArchiveDocument, 'assets' | 'pdfCopy'> & { assets: StoredAsset[]; pdfCopy?: StoredPdfCopy }
-type Manifest = { format: 'aktenwerk-webdav'; version: 2; idFormat: IdFormat; documentTypes: string[]; sequence: number; documents: StoredDocument[]; personSequence: number; people: Person[]; relations: Relation[]; researchTasks: ResearchTask[] }
+type Manifest = { format: 'aktenwerk-webdav'; version: 2; idFormat: IdFormat; documentTypes: string[]; sequence: number; documents: StoredDocument[]; personSequence: number; people: Person[]; relations: Relation[]; researchTasks: ResearchTask[]; projectSequence: number; projects: Project[] }
 type Snapshot = { manifest: Manifest; etag: string | null }
 async function loadDocuments(manifest: Manifest): Promise<ArchiveDocument[]> {
   return manifest.documents.map(doc => ({
@@ -46,7 +48,7 @@ async function api(url: string, options?: RequestInit): Promise<Response> {
 async function snapshot(): Promise<Snapshot> {
   const result = await (await api('/api/archive/snapshot')).json()
   const manifest = result.manifest as Manifest
-  return { etag: result.etag, manifest: { ...manifest, version: 2, personSequence: manifest.personSequence || 0, people: (manifest.people || []).map(normalizePerson), relations: manifest.relations || [], researchTasks: (manifest.researchTasks || []).map(normalizeResearchTask) } }
+  return { etag: result.etag, manifest: { ...manifest, version: 2, personSequence: manifest.personSequence || 0, people: (manifest.people || []).map(normalizePerson), relations: manifest.relations || [], researchTasks: (manifest.researchTasks || []).map(normalizeResearchTask), projectSequence: manifest.projectSequence || 0, projects: (manifest.projects || []).map(normalizeProject) } }
 }
 async function putSnapshot(manifest: Manifest, etag: string | null) {
   await api('/api/archive/snapshot', { method: 'PUT', headers: { 'Content-Type': 'application/json', ...(etag ? { 'If-Match': etag } : {}) }, body: JSON.stringify(manifest) })
@@ -121,13 +123,14 @@ export async function remoteListDocuments(): Promise<ArchiveDocument[]> {
   const { manifest } = await snapshot()
   return loadDocuments(manifest)
 }
-export async function remoteLoadArchive(): Promise<{ documents: ArchiveDocument[]; people: Person[]; relations: Relation[]; researchTasks: ResearchTask[]; idFormat: IdFormat; documentTypes: string[]; revision: string }> {
+export async function remoteLoadArchive(): Promise<{ documents: ArchiveDocument[]; people: Person[]; relations: Relation[]; researchTasks: ResearchTask[]; projects: Project[]; idFormat: IdFormat; documentTypes: string[]; revision: string }> {
   const current = await snapshot()
   return {
     documents: await loadDocuments(current.manifest),
     people: current.manifest.people,
     relations: current.manifest.relations,
     researchTasks: [...current.manifest.researchTasks].sort(researchSort),
+    projects: current.manifest.projects,
     idFormat: current.manifest.idFormat || DEFAULT_FORMAT,
     documentTypes: current.manifest.documentTypes || DEFAULT_TYPES,
     revision: current.etag || JSON.stringify(current.manifest),
@@ -241,6 +244,7 @@ export async function remoteDeleteDocument(id: string) {
   manifest.documents = manifest.documents.filter(doc => doc.id !== id)
   manifest.relations = manifest.relations.map(relation => ({ ...relation, documentIds: relation.documentIds.filter(documentId => documentId !== id) }))
   manifest.researchTasks = manifest.researchTasks.map(task => ({ ...task, documentIds: task.documentIds.filter(documentId => documentId !== id) }))
+  manifest.projects = manifest.projects.map(project => ({ ...project, candidates: project.candidates.map(candidate => candidate.documentId === id ? linkCandidate(candidate, '') : candidate) }))
   await putSnapshot(manifest, etag)
   for (const asset of old.assets) await remove(id, asset).catch(() => {})
   if (old.pdfCopy) await removePdf(id).catch(() => {})
@@ -264,7 +268,7 @@ export async function remoteSaveDocumentTypes(types: string[], rename?: { from: 
   await putSnapshot(manifest, etag)
   return cleaned
 }
-export async function remoteRestoreDocuments(imported: ArchiveDocument[], importedFormat?: IdFormat, importedTypes?: string[], importedPeople: Person[] = [], importedRelations: Relation[] = [], importedTasks: ResearchTask[] = []) {
+export async function remoteRestoreDocuments(imported: ArchiveDocument[], importedFormat?: IdFormat, importedTypes?: string[], importedPeople: Person[] = [], importedRelations: Relation[] = [], importedTasks: ResearchTask[] = [], importedProjects: Project[] = []) {
   const { manifest, etag } = await snapshot()
   const existing = manifest.documents
   const importedIds = new Set(imported.map(doc => doc.id))
@@ -325,6 +329,14 @@ export async function remoteRestoreDocuments(imported: ArchiveDocument[], import
       taskById.set(task.id, { ...task, personIds: task.personIds.filter(id => peopleById.has(id)), documentIds: task.documentIds.filter(id => manifest.documents.some(doc => doc.id === id)) })
     }
     manifest.researchTasks = Array.from(taskById.values())
+    const projectById = new Map(manifest.projects.map(project => [project.id, project]))
+    for (const raw of importedProjects) {
+      const project = normalizeProject(raw)
+      if (!project.id || !project.name.trim()) throw new Error('Ein Projekt im Backup ist unvollständig.')
+      const candidates = project.candidates.map(candidate => ({ ...normalizeCandidate(candidate), documentId: manifest.documents.some(doc => doc.id === candidate.documentId) ? candidate.documentId : '' }))
+      projectById.set(project.id, { ...project, candidates })
+    }
+    manifest.projects = Array.from(projectById.values())
     await putSnapshot(manifest, etag)
     for (const doc of updates) {
       const old = existing.find(item => item.id === doc.id)
@@ -410,10 +422,44 @@ export async function remoteDeleteResearchTask(id: string): Promise<void> {
   manifest.researchTasks = manifest.researchTasks.filter(task => task.id !== id)
   await putSnapshot(manifest, etag)
 }
+export async function remoteListProjects(): Promise<Project[]> {
+  return (await snapshot()).manifest.projects
+}
+export async function remoteCreateProject(name: string, question = ''): Promise<Project> {
+  if (!name.trim()) throw new Error('Bitte einen Projektnamen eingeben.')
+  const { manifest, etag } = await snapshot()
+  const used = manifest.projects.map(project => Number(project.code.match(/(\d+)$/)?.[1] || 0))
+  const number = Math.max(manifest.projectSequence || 0, ...used, 0) + 1
+  const now = new Date().toISOString()
+  const project: Project = { id: newId(), code: `PJ-${String(number).padStart(4, '0')}`, name: name.trim(), question: question.trim(), note: '', candidates: [], createdAt: now, updatedAt: now }
+  manifest.projects.push(project)
+  manifest.projectSequence = number
+  await putSnapshot(manifest, etag)
+  return project
+}
+export async function remoteSaveProject(value: Project): Promise<void> {
+  const { manifest, etag } = await snapshot()
+  if (!value.name.trim()) throw new Error('Das Projekt braucht einen Namen.')
+  if (!manifest.projects.some(project => project.id === value.id)) throw new Error('Projekt im Archiv nicht gefunden.')
+  const documentIds = new Set(manifest.documents.map(doc => doc.id))
+  const candidates = (value.candidates || []).filter(candidate => candidate.title.trim() || candidate.documentId).map((candidate): SourceCandidate => {
+    const documentId = documentIds.has(candidate.documentId) ? candidate.documentId : ''
+    return { ...normalizeCandidate(candidate), documentId, status: documentId ? (candidate.status === 'excluded' ? 'excluded' : 'linked') : candidate.status === 'linked' ? 'found' : candidate.status }
+  })
+  const project = normalizeProject({ ...value, name: value.name.trim(), candidates, updatedAt: new Date().toISOString() })
+  manifest.projects = manifest.projects.map(item => item.id === project.id ? project : item)
+  manifest.projectSequence = Math.max(manifest.projectSequence || 0, ...manifest.projects.map(item => Number(item.code.match(/(\d+)$/)?.[1] || 0)))
+  await putSnapshot(manifest, etag)
+}
+export async function remoteDeleteProject(id: string): Promise<void> {
+  const { manifest, etag } = await snapshot()
+  manifest.projects = manifest.projects.filter(project => project.id !== id)
+  await putSnapshot(manifest, etag)
+}
 export type ArchiveStatus = {
   connected: boolean
   mode: 'local'
-  database?: { engine: 'sqlite'; schemaVersion: number; documents: number; people: number; relations: number; researchTasks: number; files: number; fileBytes: number; backups: number; updatedAt: string | null }
+  database?: { engine: 'sqlite'; schemaVersion: number; documents: number; people: number; relations: number; researchTasks: number; projects: number; files: number; fileBytes: number; backups: number; updatedAt: string | null }
   import?: { webdavConfigured: boolean }
 }
 export type WebDavImportResult = { imported: true; source: string; replaced: boolean; documents: number; assets: number; pdfCopies: number; people: number; relations: number; researchTasks: number; bytes: number; missing: string[] }

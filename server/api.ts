@@ -68,6 +68,10 @@ function validateManifest(value: unknown): void {
   if (manifest.people.some(person => !person || typeof (person as { id?: unknown }).id !== 'string')) throw new Error('Eine Person im Archiv ist unvollständig.')
   if (manifest.relations.some(relation => !relation || typeof (relation as { id?: unknown }).id !== 'string')) throw new Error('Eine Beziehung im Archiv ist unvollständig.')
   if (manifest.researchTasks.some(task => !task || typeof (task as { id?: unknown }).id !== 'string')) throw new Error('Eine Forschungsfrage im Archiv ist unvollständig.')
+  if (manifest.projects !== undefined) {
+    if (!Array.isArray(manifest.projects)) throw new Error('Ungültige Projektliste.')
+    if (manifest.projects.some(project => !project || typeof (project as { id?: unknown }).id !== 'string' || !Array.isArray((project as { candidates?: unknown }).candidates))) throw new Error('Ein Projekt im Archiv ist unvollständig.')
+  }
 }
 
 async function route(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {

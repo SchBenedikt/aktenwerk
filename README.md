@@ -135,7 +135,7 @@ Bei HTTP 401/403 zuerst Zugangsdaten und API-Tarif prüfen; bei fehlendem Ergebn
 
 ## Sicherungen und Wiederherstellung
 
-„Vollbackup als ZIP“ lädt die gesamte Sammlung herunter. „Vollbackup in Datenbank ablegen“ speichert das ZIP in der Tabelle `backups` der lokalen SQLite-Datenbank. Das ZIP enthält Originale, vorhandene PDF-Nutzungskopien, `manifest.json`, lesbare `transcripts/*.txt` und `profiles/*.txt` sowie `catalog.csv`, `people.csv`, `relations.csv` und `research.csv`. Es kann wieder importiert werden; vorhandene Dokumente, Personen und Forschungsfragen mit derselben internen ID werden aktualisiert. Backups der früheren Versionen 1–5 bleiben lesbar; neue Backups verwenden Version 6.
+„Vollbackup als ZIP“ lädt die gesamte Sammlung herunter. „Vollbackup in Datenbank ablegen“ speichert das ZIP in der Tabelle `backups` der lokalen SQLite-Datenbank. Das ZIP enthält Originale, vorhandene PDF-Nutzungskopien, `manifest.json`, lesbare `transcripts/*.txt` und `profiles/*.txt` sowie `catalog.csv`, `people.csv`, `relations.csv` und `research.csv`. Es kann wieder importiert werden; vorhandene Dokumente, Personen und Forschungsfragen mit derselben internen ID werden aktualisiert. Backups der früheren Versionen 1–6 bleiben lesbar; neue Backups verwenden Version 7 und enthalten auch Projekte mit ihren Quellenkandidaten.
 
 Ein ZIP im selben Speicherort schützt vor versehentlichem Überschreiben im laufenden Archiv, aber nicht vor Ausfall oder Verlust dieses Speicherorts. Für eine unabhängige Sicherung das ZIP zusätzlich auf einem zweiten Speicherort ablegen.
 
@@ -159,6 +159,14 @@ Forschungsakten werden mit „Akte speichern“ gesichert. Die Navigation warnt 
 Dokument- und Personenänderungen werden nach kurzer Eingabepause gebündelt gespeichert. Fehlgeschlagene Änderungen bleiben in der Speicherwarteschlange und können erneut versucht werden. Vor Export, Datenimport oder Speicherwechsel wird die Warteschlange abgeschlossen; bei verbleibenden Speicherfehlern bricht der betreffende Vorgang mit einer Meldung ab.
 
 „Originale & PDFs als ZIP“ lädt unveränderte Originaldateien in nach Signatur und Titel geordneten Ordnern sowie PDF-Nutzungskopien herunter. Fehlende Nutzungskopien werden aus den vorhandenen Originalen erzeugt. Ein verlorenes Original kann aus Metadaten oder Abschrift nicht wiederhergestellt werden. Dokumente ohne erfasste Originale stehen im ZIP-README; fehlen bereits erfasste Originale, wird der Export mit dem betreffenden Dateinamen abgebrochen.
+
+## Projekte und Quellenkandidaten
+
+Ein Projekt bündelt eine Fragestellung mit den Quellen, die dafür in Frage kommen. Es hat einen Projektnamen, eine Kennung (`PJ-0001`), die Fragestellung und Platz für Notizen zum Vorgehen. Die Liste darunter nimmt Quellenkandidaten auf: Bezeichnung, Art (Kirchenbuch, Standesamt, Archiv, Literatur, Zeitung, Online-Quelle, Sonstiges), Archiv oder Aufbewahrung, Signatur bzw. Bestand, Online-Fundstelle und eine Notiz.
+
+Kandidaten sind ausdrücklich Vormerkungen. Sie brauchen keine erfasste Datei und keinen Eintrag im Quellenkatalog. Der Status lässt sich als Idee, Gesucht, Gefunden, Verknüpft oder Verworfen führen. Sobald das Material im Archiv liegt, wird der Kandidat über „Mit vorhandener Quelle verknüpfen“ mit dem Dokument verbunden; die Verknüpfung zeigt Kennung und Titel und öffnet die Quelle direkt. Wird ein Dokument gelöscht, löst sich nur die Verknüpfung – der Kandidat und seine Notizen bleiben erhalten.
+
+Projekte werden mit „Projekt speichern“ gesichert; die Navigation warnt bei ungespeicherten Änderungen. Sie liegen im Archivmanifest und sind damit in Vollbackups enthalten.
 
 ## Grenzen
 

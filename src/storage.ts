@@ -1,5 +1,6 @@
 import type { Person, Relation } from './people'
 import type { ResearchTask } from './research'
+import type { Project } from './projects'
 import { newId } from './identity'
 
 export type Stage = 'captured' | 'described' | 'transcribed' | 'verified'
@@ -47,8 +48,8 @@ export async function addAssets(doc: ArchiveDocument, files: File[]): Promise<Ar
   await saveDocument(updated)
   return updated
 }
-export async function restoreDocuments(imported: ArchiveDocument[], importedFormat?: IdFormat, importedTypes?: string[], people: Person[] = [], relations: Relation[] = [], researchTasks: ResearchTask[] = []): Promise<{ added: number; replaced: number; renumbered: number }> {
-  return (await import('./remote')).remoteRestoreDocuments(imported, importedFormat, importedTypes, people, relations, researchTasks)
+export async function restoreDocuments(imported: ArchiveDocument[], importedFormat?: IdFormat, importedTypes?: string[], people: Person[] = [], relations: Relation[] = [], researchTasks: ResearchTask[] = [], projects: Project[] = []): Promise<{ added: number; replaced: number; renumbered: number }> {
+  return (await import('./remote')).remoteRestoreDocuments(imported, importedFormat, importedTypes, people, relations, researchTasks, projects)
 }
 
 // This reader exists only to move archives created by older Aktenwerk versions

@@ -3,14 +3,15 @@ import type { ArchiveDocument, Asset, IdFormat } from './storage'
 import { restoreDocuments } from './storage'
 import type { Person, Relation } from './people'
 import type { ResearchTask } from './research'
+import type { Project } from './projects'
 import { blobSha256 } from './identity'
 import { createAccessPdf } from './pdf'
 import { researchReport, sourceCitation, sourceDescription } from './sources'
 
 type ManifestAsset = Omit<Asset, 'blob' | 'remote' | 'remoteUrl' | 'missing' | 'forceUpload'> & { sha256?: string }
 type ManifestDocument = Omit<ArchiveDocument, 'assets' | 'pdfCopy'> & { assets: ManifestAsset[]; pdfCopy?: { name: string; size: number; createdAt: string } }
-type Manifest = { format: 'aktenwerk'; version: 1 | 2 | 3 | 4 | 5 | 6; exportedAt: string; idFormat?: IdFormat; documentTypes?: string[]; documents: ManifestDocument[]; people?: Person[]; relations?: Relation[]; researchTasks?: ResearchTask[] }
-export type BackupPreview = { documents: ArchiveDocument[]; people: Person[]; relations: Relation[]; researchTasks: ResearchTask[]; idFormat?: IdFormat; documentTypes?: string[]; exportedAt: string; size: number }
+type Manifest = { format: 'aktenwerk'; version: 1 | 2 | 3 | 4 | 5 | 6 | 7; exportedAt: string; idFormat?: IdFormat; documentTypes?: string[]; documents: ManifestDocument[]; people?: Person[]; relations?: Relation[]; researchTasks?: ResearchTask[]; projects?: Project[] }
+export type BackupPreview = { documents: ArchiveDocument[]; people: Person[]; relations: Relation[]; researchTasks: ResearchTask[]; projects: Project[]; idFormat?: IdFormat; documentTypes?: string[]; exportedAt: string; size: number }
 
 function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob)
@@ -63,7 +64,7 @@ export function exportCatalog(docs: ArchiveDocument[]) {
 export function exportResearchReport(task: ResearchTask, docs: ArchiveDocument[]) {
   download(new Blob([researchReport(task, docs)], { type: 'text/markdown;charset=utf-8' }), `forschungsakte-${safeFilePart(task.title).slice(0, 100)}.md`)
 }
-export async function buildBackup(docs: ArchiveDocument[], idFormat: IdFormat, progress?: (value: number) => void, documentTypes?: string[], people: Person[] = [], relations: Relation[] = [], researchTasks: ResearchTask[] = []): Promise<Blob> {
+export async function buildBackup(docs: ArchiveDocument[], idFormat: IdFormat, progress?: (value: number) => void, documentTypes?: string[], people: Person[] = [], relations: Relation[] = [], researchTasks: ResearchTask[] = [], projects: Project[] = []): Promise<Blob> {
   const zip = new JSZip()
   const manifest: ManifestDocument[] = []
   const count = docs.reduce((n, d) => n + d.assets.length, 0)
@@ -82,7 +83,7 @@ export async function buildBackup(docs: ArchiveDocument[], idFormat: IdFormat, p
     manifest.push({ ...rest, assets, pdfCopy: pdfCopy ? { name: pdfCopy.name, size: pdfCopy.size, createdAt: pdfCopy.createdAt } : undefined })
     zip.file(`transcripts/${doc.code.replaceAll('/', '-')}.txt`, documentText(doc))
   }
-  const data: Manifest = { format: 'aktenwerk', version: 6, exportedAt: new Date().toISOString(), idFormat, documentTypes, documents: manifest, people, relations, researchTasks }
+  const data: Manifest = { format: 'aktenwerk', version: 7, exportedAt: new Date().toISOString(), idFormat, documentTypes, documents: manifest, people, relations, researchTasks, projects }
   zip.file('manifest.json', JSON.stringify(data, null, 2))
   zip.file('catalog.csv', catalogCsv(docs))
   zip.file('people.csv', peopleCsv(people))
@@ -93,13 +94,13 @@ export async function buildBackup(docs: ArchiveDocument[], idFormat: IdFormat, p
     const fields = person.fields.map(field => `${field.label}: ${field.value}`).join('\n')
     zip.file(`profiles/${person.code.replace(/[^\w-]/g, '_')}.txt`, `${person.code} — ${person.name}\nWeitere Namen: ${person.aliases.join(', ') || '—'}\nGeburt: ${person.birth.precision === 'unknown' ? 'unbekannt' : person.birth.value}\nGeburtsort: ${person.birthPlace || '—'}\nTod: ${person.death.precision === 'unknown' ? 'unbekannt' : person.death.value}\nSterbeort: ${person.deathPlace || '—'}\nBeruf: ${person.occupation || '—'}\nWohnort: ${person.residence || '—'}\n\nLEBEN\n${person.biography || '—'}\n\nWEITERE ANGABEN\n${fields || '—'}\n\nNOTIZEN\n${person.notes || '—'}\n`)
   }
-  zip.file('README.txt', 'Aktenwerk-Backup\n\nmanifest.json enthält alle Dokumente, Personen, Beziehungen, Forschungsfragen und Einstellungen.\nfiles/ enthält unveränderte Originaldateien.\ntranscripts/ enthält lesbare Abschriften.\nprofiles/ enthält lesbare Steckbriefe.\ncatalog.csv, people.csv, relations.csv und research.csv enthalten Tabellenübersichten.\n\nDieses ZIP kann in Aktenwerk wieder importiert werden.\n')
+  zip.file('README.txt', 'Aktenwerk-Backup\n\nmanifest.json enthält alle Dokumente, Personen, Beziehungen, Forschungsfragen, Projekte mit Quellenkandidaten und Einstellungen.\nfiles/ enthält unveränderte Originaldateien.\ntranscripts/ enthält lesbare Abschriften.\nprofiles/ enthält lesbare Steckbriefe.\ncatalog.csv, people.csv, relations.csv und research.csv enthalten Tabellenübersichten.\n\nDieses ZIP kann in Aktenwerk wieder importiert werden.\n')
   const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }, info => progress?.(85 + Math.round(info.percent * .15)))
   progress?.(100)
   return new Blob([bytes as BlobPart], { type: 'application/zip' })
 }
-export async function exportBackup(docs: ArchiveDocument[], idFormat: IdFormat, progress?: (value: number) => void, documentTypes?: string[], people: Person[] = [], relations: Relation[] = [], researchTasks: ResearchTask[] = []) {
-  const blob = await buildBackup(docs, idFormat, progress, documentTypes, people, relations, researchTasks)
+export async function exportBackup(docs: ArchiveDocument[], idFormat: IdFormat, progress?: (value: number) => void, documentTypes?: string[], people: Person[] = [], relations: Relation[] = [], researchTasks: ResearchTask[] = [], projects: Project[] = []) {
+  const blob = await buildBackup(docs, idFormat, progress, documentTypes, people, relations, researchTasks, projects)
   download(blob, `aktenwerk-vollbackup-${new Date().toISOString().slice(0, 10)}.zip`)
 }
 function safeFilePart(value: string) { return value.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim() || 'unbenannt' }
@@ -149,7 +150,7 @@ export async function inspectBackup(file: File, progress?: (value: number) => vo
   const entry = zip.file('manifest.json')
   if (!entry) throw new Error('manifest.json fehlt.')
   const data: Manifest = JSON.parse(await entry.async('string'))
-  if (data.format !== 'aktenwerk' || ![1, 2, 3, 4, 5, 6].includes(data.version) || !Array.isArray(data.documents)) throw new Error('Ungültiges Aktenwerk-Backup.')
+  if (data.format !== 'aktenwerk' || ![1, 2, 3, 4, 5, 6, 7].includes(data.version) || !Array.isArray(data.documents)) throw new Error('Ungültiges Aktenwerk-Backup.')
   if (new Set(data.documents.map(doc => doc.id)).size !== data.documents.length) throw new Error('Doppelte Dokument-ID im Backup.')
   const documents: ArchiveDocument[] = []
   const count = data.documents.reduce((n, d) => n + (Array.isArray(d.assets) ? d.assets.length : 0), 0)
@@ -170,8 +171,8 @@ export async function inspectBackup(file: File, progress?: (value: number) => vo
     documents.push({ ...item, personIds: item.personIds || [], dateStatus: item.dateStatus || (item.year || item.dateLabel ? 'known' : 'unknown'), assets })
   }
   progress?.(100)
-  return { documents, people: data.people || [], relations: data.relations || [], researchTasks: data.researchTasks || [], idFormat: data.idFormat, documentTypes: data.documentTypes, exportedAt: data.exportedAt, size: file.size }
+  return { documents, people: data.people || [], relations: data.relations || [], researchTasks: data.researchTasks || [], projects: Array.isArray(data.projects) ? data.projects : [], idFormat: data.idFormat, documentTypes: data.documentTypes, exportedAt: data.exportedAt, size: file.size }
 }
 export async function applyBackup(preview: BackupPreview) {
-  return restoreDocuments(preview.documents, preview.idFormat, preview.documentTypes, preview.people, preview.relations, preview.researchTasks)
+  return restoreDocuments(preview.documents, preview.idFormat, preview.documentTypes, preview.people, preview.relations, preview.researchTasks, preview.projects)
 }
