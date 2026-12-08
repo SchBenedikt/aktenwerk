@@ -645,6 +645,8 @@ h1 { letter-spacing: -1.7px; }
 .save-indicator.error { color: var(--text-a43d31); }
 .save-indicator.saving { color: var(--text-8a7251); }
 /* Personen, Stammbaum und WebDAV-Einrichtung */
+.checkline { display: flex; align-items: flex-start; gap: 9px; margin: 14px 0 4px; font-size: 12px; line-height: 1.5; color: var(--text-7d897f); cursor: pointer; }
+.checkline input { width: 16px; height: 16px; margin: 2px 0 0; flex: 0 0 auto; accent-color: var(--accent-8a664b); }
 .setup-page { max-width: 980px; padding-top: clamp(36px, 7vw, 88px); }
 .setup-page > h1 { font-size: clamp(38px, 5vw, 62px); line-height: 1.08; margin: 12px 0 17px; }
 .setup-page > p { max-width: 680px; color: var(--text-7d897f); font-size: 14px; line-height: 1.7; }

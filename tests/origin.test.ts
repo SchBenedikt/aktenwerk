@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { IncomingMessage } from 'node:http'
 import { originDecision, rejectOrigin } from '../server/origin'
 
-function request(headers: Record<string, string>, method = 'PUT', url = '/api/webdav/file') {
+function request(headers: Record<string, string>, method = 'PUT', url = '/api/archive/file') {
   return { headers, method, url } as unknown as IncomingMessage
 }
 

@@ -27,29 +27,29 @@ function toStored(doc: ArchiveDocument): StoredDocument {
   return { ...rest, pdfCopy: storedPdf, assets: assets.map(({ blob: _blob, remote: _remote, remoteUrl: _remoteUrl, missing: _missing, forceUpload: _forceUpload, ...asset }) => asset) }
 }
 export function remoteAssetUrl(docId: string, asset: Pick<Asset, 'id' | 'name'>) {
-  return `/api/webdav/file?${new URLSearchParams({ doc: docId, asset: asset.id, name: asset.name })}`
+  return `/api/archive/file?${new URLSearchParams({ doc: docId, asset: asset.id, name: asset.name })}`
 }
-export function remotePdfUrl(docId: string) { return `/api/webdav/pdf?${new URLSearchParams({ doc: docId })}` }
+export function remotePdfUrl(docId: string) { return `/api/archive/pdf?${new URLSearchParams({ doc: docId })}` }
 async function api(url: string, options?: RequestInit): Promise<Response> {
   const headers = new Headers(options?.headers)
   headers.set('X-Aktenwerk', '1')
   const response = await fetch(url, { ...options, cache: 'no-store', headers })
-  const binaryGet = (url.startsWith('/api/webdav/file?') || url.startsWith('/api/webdav/pdf?')) && (!options?.method || options.method === 'GET')
+  const binaryGet = (url.startsWith('/api/archive/file?') || url.startsWith('/api/archive/pdf?')) && (!options?.method || options.method === 'GET')
   const expectsJson = !binaryGet
-  if (expectsJson && !response.headers.get('content-type')?.includes('application/json')) throw new Error(response.status === 401 || response.status === 403 ? 'Die Archiv-API ist durch Cloudflare Access gesperrt. Bitte dort anmelden und die Seite neu laden.' : 'Archiv-API fehlt auf dieser Website. Cloudflare Pages benötigt die Functions und einen R2- oder WebDAV-Speicher.')
+  if (expectsJson && !response.headers.get('content-type')?.includes('application/json')) throw new Error(response.status === 401 || response.status === 403 ? 'Die Archiv-API ist gesperrt. Bitte anmelden und die Seite neu laden.' : 'Der Aktenwerk-Server antwortet nicht mit der Archiv-API. Bitte Deployment und Datenbank prüfen.')
   if (!response.ok) {
     const data = await response.json().catch(() => ({}))
-    throw new Error(data.error || `WebDAV-Anfrage fehlgeschlagen (HTTP ${response.status}).`)
+    throw new Error(data.error || `Archiv-Anfrage fehlgeschlagen (HTTP ${response.status}).`)
   }
   return response
 }
 async function snapshot(): Promise<Snapshot> {
-  const result = await (await api('/api/webdav/snapshot')).json()
+  const result = await (await api('/api/archive/snapshot')).json()
   const manifest = result.manifest as Manifest
   return { etag: result.etag, manifest: { ...manifest, version: 2, personSequence: manifest.personSequence || 0, people: (manifest.people || []).map(normalizePerson), relations: manifest.relations || [], researchTasks: (manifest.researchTasks || []).map(normalizeResearchTask) } }
 }
 async function putSnapshot(manifest: Manifest, etag: string | null) {
-  await api('/api/webdav/snapshot', { method: 'PUT', headers: { 'Content-Type': 'application/json', ...(etag ? { 'If-Match': etag } : {}) }, body: JSON.stringify(manifest) })
+  await api('/api/archive/snapshot', { method: 'PUT', headers: { 'Content-Type': 'application/json', ...(etag ? { 'If-Match': etag } : {}) }, body: JSON.stringify(manifest) })
 }
 async function upload(docId: string, asset: Asset) {
   await api(remoteAssetUrl(docId, asset), { method: 'PUT', headers: { 'Content-Type': asset.type }, body: asset.blob })
@@ -196,7 +196,7 @@ export async function remoteCreateDocument(files: File[], values: Partial<Archiv
 export async function remoteSaveDocument(doc: ArchiveDocument, conflictRetry = 0) {
   const { manifest, etag } = await snapshot()
   const old = manifest.documents.find(item => item.id === doc.id)
-  if (!old) throw new Error('Dokument im WebDAV-Archiv nicht gefunden.')
+  if (!old) throw new Error('Dokument im Archiv nicht gefunden.')
   const oldIds = new Set(old.assets.map(asset => asset.id))
   const newIds = new Set(doc.assets.map(asset => asset.id))
   const uploaded: Asset[] = []
@@ -338,7 +338,7 @@ export async function remoteListPeople(): Promise<{ people: Person[]; relations:
   return { people: manifest.people, relations: manifest.relations }
 }
 export async function remoteGetRevision(): Promise<string> {
-  const result = await (await api('/api/webdav/revision')).json()
+  const result = await (await api('/api/archive/revision')).json()
   return result.revision
 }
 export async function remoteCreatePerson(name: string): Promise<Person> {
@@ -357,7 +357,7 @@ export async function remoteCreatePerson(name: string): Promise<Person> {
 }
 export async function remoteSavePerson(person: Person): Promise<void> {
   const { manifest, etag } = await snapshot()
-  if (!manifest.people.some(item => item.id === person.id)) throw new Error('Person im WebDAV-Archiv nicht gefunden.')
+  if (!manifest.people.some(item => item.id === person.id)) throw new Error('Person im Archiv nicht gefunden.')
   if (!person.name.trim()) throw new Error('Der Name darf nicht leer sein.')
   manifest.people = manifest.people.map(item => item.id === person.id ? normalizePerson({ ...person, name: person.name.trim(), updatedAt: new Date().toISOString() }) : item)
   await putSnapshot(manifest, etag)
@@ -398,7 +398,7 @@ export async function remoteCreateResearchTask(title: string): Promise<ResearchT
 export async function remoteSaveResearchTask(value: ResearchTask): Promise<void> {
   const { manifest, etag } = await snapshot()
   if (!value.title.trim()) throw new Error('Die Forschungsfrage braucht einen Titel.')
-  if (!manifest.researchTasks.some(task => task.id === value.id)) throw new Error('Forschungsfrage im WebDAV-Archiv nicht gefunden.')
+  if (!manifest.researchTasks.some(task => task.id === value.id)) throw new Error('Forschungsfrage im Archiv nicht gefunden.')
   const personIds = new Set(manifest.people.map(person => person.id))
   const documentIds = new Set(manifest.documents.map(doc => doc.id))
   const task = normalizeResearchTask({ ...value, title: value.title.trim(), personIds: value.personIds.filter(id => personIds.has(id)), documentIds: value.documentIds.filter(id => documentIds.has(id)), updatedAt: new Date().toISOString() })
@@ -410,13 +410,18 @@ export async function remoteDeleteResearchTask(id: string): Promise<void> {
   manifest.researchTasks = manifest.researchTasks.filter(task => task.id !== id)
   await putSnapshot(manifest, etag)
 }
-export type WebDavStatus = { connected: boolean; mode: 'local' | 'webdav' | 'cloud'; provider?: 'R2' | 'WebDAV'; url?: string; folder?: string; username?: string }
-export async function webdavStatus(): Promise<WebDavStatus> { return (await api('/api/webdav/status')).json() }
-export async function connectWebDav(input: { url: string; folder: string; username: string; password: string }): Promise<WebDavStatus> {
-  return (await api('/api/webdav/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) })).json()
+export type ArchiveStatus = {
+  connected: boolean
+  mode: 'local'
+  database?: { engine: 'sqlite'; schemaVersion: number; documents: number; people: number; relations: number; researchTasks: number; files: number; fileBytes: number; backups: number; updatedAt: string | null }
+  import?: { webdavConfigured: boolean }
 }
-export async function disconnectWebDav() { await api('/api/webdav/disconnect', { method: 'POST' }) }
-export async function resetLocalArchive() { await api('/api/webdav/local/reset', { method: 'POST' }) }
-export async function saveBackupToWebDav(blob: Blob): Promise<{ path: string; size: number }> {
-  return (await api('/api/webdav/backup', { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: blob })).json()
+export type WebDavImportResult = { imported: true; source: string; replaced: boolean; documents: number; assets: number; pdfCopies: number; people: number; relations: number; researchTasks: number; bytes: number; missing: string[] }
+export async function archiveStatus(): Promise<ArchiveStatus> { return (await api('/api/archive/status')).json() }
+export async function importWebDav(input: { url: string; folder: string; username: string; password: string; replace?: boolean }): Promise<WebDavImportResult> {
+  return (await api('/api/archive/import/webdav', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) })).json()
+}
+export async function resetArchive() { await api('/api/archive/reset', { method: 'POST' }) }
+export async function saveBackup(blob: Blob): Promise<{ path: string; size: number }> {
+  return (await api('/api/archive/backup', { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: blob })).json()
 }

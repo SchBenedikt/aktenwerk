@@ -74,8 +74,8 @@ test('generated PDF is returned as a downloadable blob and preserves newer sourc
   let saved: any
   globalThis.fetch = (async (input: RequestInfo | URL, options?: RequestInit) => {
     const url = String(input)
-    if (url.startsWith('/api/webdav/pdf?')) return new Response(JSON.stringify({ saved: true }), { headers: { 'Content-Type': 'application/json' } })
-    assert.equal(url, '/api/webdav/snapshot')
+    if (url.startsWith('/api/archive/pdf?')) return new Response(JSON.stringify({ saved: true }), { headers: { 'Content-Type': 'application/json' } })
+    assert.equal(url, '/api/archive/snapshot')
     if (options?.method === 'PUT') { saved = JSON.parse(String(options.body)); return new Response('{}', { headers: { 'Content-Type': 'application/json' } }) }
     return new Response(JSON.stringify({ manifest: { documents: [{ ...doc, title: 'Neu bearbeiteter Titel' }], people: [], relations: [], researchTasks: [] }, etag: 'latest' }), { headers: { 'Content-Type': 'application/json' } })
   }) as typeof fetch

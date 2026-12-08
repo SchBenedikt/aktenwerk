@@ -4,7 +4,7 @@ import { VitePWA } from 'vite-plugin-pwa'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { authPlugin } from './server/auth'
-import { webdavPlugin } from './server/webdav'
+import { archivePlugin } from './server/api'
 import { htrPlugin } from './server/htr'
 const localTlsDirectory = join(process.cwd(), '.aktenwerk-data', 'https')
 const localTlsKey = join(localTlsDirectory, 'server.key')
@@ -49,6 +49,6 @@ export default defineConfig({
     },
     devOptions: { enabled: false },
   }),
-  webdavPlugin(),
+  archivePlugin(),
   htrPlugin(),
 ] })

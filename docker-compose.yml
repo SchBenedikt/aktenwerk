@@ -1,0 +1,27 @@
+services:
+  aktenwerk:
+    build:
+      context: .
+    image: aktenwerk:local
+    restart: unless-stopped
+    environment:
+      AKTENWERK_DATA_DIR: /data
+      PORT: "4184"
+      AKTENWERK_ACCESS_PASSWORD: ${AKTENWERK_ACCESS_PASSWORD:?Bitte AKTENWERK_ACCESS_PASSWORD setzen}
+      AKTENWERK_IMPORT_WEBDAV_URL: ${AKTENWERK_IMPORT_WEBDAV_URL:-}
+      AKTENWERK_IMPORT_WEBDAV_FOLDER: ${AKTENWERK_IMPORT_WEBDAV_FOLDER:-}
+      AKTENWERK_IMPORT_WEBDAV_USERNAME: ${AKTENWERK_IMPORT_WEBDAV_USERNAME:-}
+      AKTENWERK_IMPORT_WEBDAV_PASSWORD: ${AKTENWERK_IMPORT_WEBDAV_PASSWORD:-}
+    volumes:
+      - aktenwerk-data:/data
+    expose:
+      - "4184"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4184/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+
+volumes:
+  aktenwerk-data:

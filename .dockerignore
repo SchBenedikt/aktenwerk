@@ -1,0 +1,10 @@
+node_modules
+dist
+.git
+.gitignore
+.wrangler
+.aktenwerk-data
+.dev.vars*
+*.tsbuildinfo
+tests
+coverage
