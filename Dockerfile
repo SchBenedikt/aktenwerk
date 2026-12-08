@@ -12,10 +12,10 @@ ENV NODE_ENV=production \
     AKTENWERK_DATA_DIR=/data
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
-COPY --from=build /app/dist ./dist
-COPY --from=build /app/server ./server
-COPY --from=build /app/scripts ./scripts
-RUN mkdir -p /data && chown -R node:node /data /app
+COPY --chown=node:node --from=build /app/dist ./dist
+COPY --chown=node:node --from=build /app/server ./server
+COPY --chown=node:node --from=build /app/scripts ./scripts
+RUN mkdir -p /data && chown node:node /data
 USER node
 EXPOSE 4184
 VOLUME ["/data"]
