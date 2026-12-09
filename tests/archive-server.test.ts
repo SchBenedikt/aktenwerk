@@ -104,7 +104,9 @@ test('lokale Datenbank speichert Archiv, Dateien, Backups und importiert WebDAV 
     assert.equal(createdShare.share.passwordProtected, true)
     const shares = await (await fetch(`${base}/api/archive/shares?project=project-1`)).json() as { shares: Array<{ id: string; label: string }> }
     assert.equal(shares.shares[0].label, 'Seminar')
-    await fetch(`${base}/api/archive/shares?id=${createdShare.share.id}`, { method: 'DELETE' })
+    assert.equal((await fetch(`${base}/api/archive/shares?id=${createdShare.share.id}`, { method: 'DELETE' })).status, 200)
+    const remainingShares = await (await fetch(`${base}/api/archive/shares?project=project-1`)).json() as { shares: unknown[] }
+    assert.equal(remainingShares.shares.length, 0)
 
     const zip = new JSZip()
     zip.file('manifest.json', JSON.stringify({ format: 'aktenwerk', version: 3 }))

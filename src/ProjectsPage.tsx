@@ -5,7 +5,7 @@ import { formatCode } from './storage'
 import type { CandidateStatus, Project } from './projects'
 import { CANDIDATE_KINDS, CANDIDATE_STATUS, linkCandidate, normalizeCandidate, normalizeProject, projectStats } from './projects'
 import { newId } from './identity'
-import { createProjectShare, expiryDate, listProjectShares, revokeProjectShare, shareUrl, SHARE_SETTING_LABELS, type ShareSettings, type ShareSummary } from './share'
+import { createProjectShare, deleteProjectShare, expiryDate, listProjectShares, shareUrl, SHARE_SETTING_LABELS, type ShareSettings, type ShareSummary } from './share'
 import { downloadProjectDocx, downloadProjectLatex, downloadProjectMarkdown } from './projectExport'
 
 type Props = {
@@ -132,11 +132,11 @@ export default function ProjectsPage({ projects, docs, idFormat, initialProjectI
     try { await navigator.clipboard.writeText(url); announce('Freigabe-Link kopiert.') }
     catch { announce(`Freigabe-Link: ${url}`) }
   }
-  async function revoke(id: string) {
-    if (!window.confirm('Diesen Freigabe-Link widerrufen? Er ist danach sofort ungültig.')) return
+  async function removeShare(id: string) {
+    if (!window.confirm('Diesen Freigabe-Link endgültig löschen? Der Link ist danach sofort ungültig.')) return
     setShareBusy(true)
-    try { await revokeProjectShare(id); setShares(list => list.map(item => item.id === id ? { ...item, revokedAt: new Date().toISOString() } : item)); announce('Freigabe-Link widerrufen.') }
-    catch (error) { announce(`Widerruf fehlgeschlagen: ${(error as Error).message}`) }
+    try { await deleteProjectShare(id); setShares(list => list.filter(item => item.id !== id)); announce('Freigabe-Link gelöscht.') }
+    catch (error) { announce(`Löschen fehlgeschlagen: ${(error as Error).message}`) }
     finally { setShareBusy(false) }
   }
   async function remove() {
@@ -287,7 +287,7 @@ export default function ProjectsPage({ projects, docs, idFormat, initialProjectI
           <div className="share-list">
             {shares.map(share => <article key={share.id} className={share.revokedAt ? 'revoked' : ''}>
               <div className="share-list-head"><strong>{share.label}</strong><span>{share.revokedAt ? 'Widerrufen' : share.expiresAt && Date.parse(share.expiresAt) <= Date.now() ? 'abgelaufen' : share.expiresAt ? `bis ${new Date(share.expiresAt).toLocaleDateString('de-DE')}` : 'unbegrenzt'}{share.passwordProtected ? ' · Passwort' : ' · ohne Passwort'}</span></div>
-              <div className="share-link-row"><input readOnly aria-label={`Link ${share.label}`} value={shareUrl(share.id)} onFocus={event => event.currentTarget.select()} /><button className="icon-btn" aria-label="Link kopieren" onClick={() => void copyShare(share.id)}><Copy size={15} /></button>{!share.revokedAt && <a className="icon-btn" href={shareUrl(share.id)} target="_blank" rel="noreferrer noopener" aria-label="Freigabe im neuen Tab öffnen" title="Freigabe im neuen Tab öffnen"><ArrowUpRight size={15} /></a>}{!share.revokedAt && <button className="text-link" disabled={shareBusy} onClick={() => void revoke(share.id)}>Widerrufen</button>}</div>
+              <div className="share-link-row"><input readOnly aria-label={`Link ${share.label}`} value={shareUrl(share.id)} onFocus={event => event.currentTarget.select()} /><button className="icon-btn" aria-label="Link kopieren" onClick={() => void copyShare(share.id)}><Copy size={15} /></button>{!share.revokedAt && <a className="icon-btn" href={shareUrl(share.id)} target="_blank" rel="noreferrer noopener" aria-label="Freigabe im neuen Tab öffnen" title="Freigabe im neuen Tab öffnen"><ArrowUpRight size={15} /></a>}<button className="text-link share-delete" disabled={shareBusy} onClick={() => void removeShare(share.id)}><Trash2 size={13} /> Löschen</button></div>
               <div className="share-badges">{SHARE_SETTING_LABELS.filter(item => share.settings[item.key]).map(item => <span key={item.key}>{item.label}</span>)}{!SHARE_SETTING_LABELS.some(item => share.settings[item.key]) && <span>Nur Projekt und Kandidaten</span>}</div>
             </article>)}
             {!shares.length && <p className="soft-copy">Noch kein Freigabe-Link für dieses Projekt.</p>}

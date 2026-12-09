@@ -91,6 +91,7 @@ export type ShareView = {
   project: SharedProject
   sources: SharedSource[]
   downloadKey?: string
+  previewKey?: string
 }
 
 const MAX_PASSWORD_BYTES = 200
@@ -130,6 +131,10 @@ function shareSecret(): string {
 
 export function shareDownloadKey(id: string): string {
   return createHmac('sha256', shareSecret()).update(`download:${id}`).digest('hex').slice(0, 32)
+}
+
+export function sharePreviewKey(id: string): string {
+  return createHmac('sha256', shareSecret()).update(`preview:${id}`).digest('hex').slice(0, 32)
 }
 
 export function normalizeSettings(value: Partial<ShareSettings> | undefined): ShareSettings {
@@ -173,9 +178,9 @@ export async function listShares(projectId?: string): Promise<ShareSummary[]> {
   return rows.map(summaryOf)
 }
 
-export async function revokeShare(id: string): Promise<void> {
+export async function deleteShare(id: string): Promise<void> {
   if (!id) throw new Error('Freigabe fehlt.')
-  ;(await database()).prepare('UPDATE shares SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(new Date().toISOString(), id)
+  ;(await database()).prepare('DELETE FROM shares WHERE id = ?').run(id)
 }
 
 async function shareRow(id: string): Promise<ShareRow | null> {
@@ -297,7 +302,7 @@ async function viewOf(access: ShareAccess): Promise<ShareView> {
     const linked = new Set(project.candidates.map(candidate => candidate.documentId).filter(Boolean))
     sources = (manifest.documents as Array<Record<string, unknown>>)
       .filter(document => linked.has(String(document.id)))
-      .map(document => sourceOf(document, settings.allowDownloads))
+      .map(document => sourceOf(document, true))
       .sort((a, b) => a.code.localeCompare(b.code))
   }
   return {
@@ -311,6 +316,7 @@ async function viewOf(access: ShareAccess): Promise<ShareView> {
     },
     sources,
     downloadKey: settings.allowDownloads ? shareDownloadKey(row.id) : undefined,
+    previewKey: settings.showSources ? sharePreviewKey(row.id) : undefined,
   }
 }
 
@@ -329,6 +335,44 @@ async function readBody(req: IncomingMessage, max = 8 * 1024): Promise<string> {
 function safeSegment(value: string | null): string {
   if (!value || value === '.' || value === '..' || value.length > 255 || /[\\/\x00-\x1f]/.test(value)) throw new Error('Ungültige Dateiangabe.')
   return value
+}
+
+const PREVIEW_IMAGE_TYPE = /^image\/(?:png|jpe?g|webp|gif|avif|bmp|tiff)$/i
+
+async function handlePreview(req: IncomingMessage, res: ServerResponse, id: string, url: URL): Promise<void> {
+  const row = await shareRow(id)
+  if (!row || row.revoked_at) { sendJson(res, 404, { error: 'Dieser Freigabe-Link ist nicht mehr gültig.' }); return }
+  if (row.expires_at && Date.parse(row.expires_at) <= Date.now()) { sendJson(res, 410, { error: 'Dieser Freigabe-Link ist abgelaufen.' }); return }
+  if (!settingsOf(row).showSources) { sendJson(res, 403, { error: 'Quellen sind für diese Freigabe nicht freigegeben.' }); return }
+  if (url.searchParams.get('key') !== sharePreviewKey(id)) { sendJson(res, 403, { error: 'Kein Zugriff auf diese Vorschau.' }); return }
+  const manifest = (await readSnapshot()).manifest
+  const raw = (manifest.projects || []).find(project => project.id === row.project_id) as Record<string, unknown> | undefined
+  if (!raw) { sendJson(res, 404, { error: 'Das freigegebene Projekt wurde gelöscht.' }); return }
+  const project = normalizeProject(raw)
+  const docId = safeSegment(url.searchParams.get('doc'))
+  const assetId = safeSegment(url.searchParams.get('asset'))
+  const name = safeSegment(url.searchParams.get('name'))
+  if (!project.candidates.some(candidate => candidate.documentId === docId)) { sendJson(res, 403, { error: 'Diese Quelle gehört nicht zur Freigabe.' }); return }
+  const document = (manifest.documents as Array<{ id: string; assets?: Array<{ id: string; name?: string; type?: string }> }>).find(item => item.id === docId)
+  const asset = document?.assets?.find(item => item.id === assetId)
+  if (!asset) { sendJson(res, 404, { error: 'Datei nicht gefunden.' }); return }
+  const type = String(asset.type || '')
+  if (!PREVIEW_IMAGE_TYPE.test(type)) { sendJson(res, 415, { error: 'Für diese Datei gibt es keine Bildvorschau.' }); return }
+  const bytes = await readFile(['files', docId, `${assetId}--${name}`])
+  if (!bytes) { sendJson(res, 404, { error: 'Datei nicht gefunden.' }); return }
+  const fileName = asset.name || name
+  const fallbackName = fileName.replace(/[^\x20-\x7E]|["\\]/g, '_')
+  res.writeHead(200, {
+    'Content-Type': type,
+    'Content-Length': bytes.length,
+    'Content-Disposition': `inline; filename="${fallbackName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+    'Cache-Control': 'private, max-age=300',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Robots-Tag': 'noindex',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
+  })
+  res.end(req.method === 'HEAD' ? undefined : bytes)
 }
 
 async function handleFile(req: IncomingMessage, res: ServerResponse, id: string, url: URL): Promise<void> {
@@ -373,6 +417,10 @@ export async function handleShare(req: IncomingMessage, res: ServerResponse): Pr
   try {
     if (parts.length === 2 && parts[1] === 'file' && (req.method === 'GET' || req.method === 'HEAD')) {
       await handleFile(req, res, id, url)
+      return true
+    }
+    if (parts.length === 2 && parts[1] === 'asset' && (req.method === 'GET' || req.method === 'HEAD')) {
+      await handlePreview(req, res, id, url)
       return true
     }
     if (parts.length === 1 && req.method === 'POST') {

@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
 import { deleteFile, putSnapshot, readFile, readSnapshot, resetArchive, saveBackup, schemaVersion, stats, writeFile, type ArchiveManifest } from './db'
 import { ensureEnvironmentImport, importFromWebDav, webdavImportConfigured } from './import'
-import { createShare, listShares, revokeShare } from './shares'
+import { createShare, deleteShare, listShares } from './shares'
 import { rejectOrigin } from './origin'
 
 const MAX_JSON_BYTES = 25 * 1024 * 1024
@@ -158,7 +158,7 @@ async function route(req: IncomingMessage, res: ServerResponse, pathname: string
       sendJson(res, 200, { share })
       return
     }
-    if (req.method === 'DELETE') { await revokeShare(String(url.searchParams.get('id') || '')); sendJson(res, 200, { revoked: true }); return }
+    if (req.method === 'DELETE') { await deleteShare(String(url.searchParams.get('id') || '')); sendJson(res, 200, { deleted: true }); return }
   }
   if (pathname === '/api/archive/import/webdav' && req.method === 'POST') {
     const input = JSON.parse((await readBody(req, MAX_JSON_BYTES)).toString('utf8')) as Record<string, unknown>

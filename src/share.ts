@@ -68,6 +68,7 @@ export type ShareView = {
   project: { code: string; name: string; question: string; notes: SharedNote[]; createdAt: string; updatedAt: string; candidates: SharedCandidate[] }
   sources: SharedSource[]
   downloadKey?: string
+  previewKey?: string
 }
 
 export type CreateShareInput = {
@@ -108,7 +109,7 @@ export async function createProjectShare(input: CreateShareInput): Promise<Share
   return result.share
 }
 
-export async function revokeProjectShare(id: string): Promise<void> {
+export async function deleteProjectShare(id: string): Promise<void> {
   await api(`/api/archive/shares?${new URLSearchParams({ id })}`, { method: 'DELETE' })
 }
 
@@ -122,6 +123,10 @@ export function shareUrl(id: string): string {
 
 export function sharedFileUrl(view: ShareView, token: string, source: SharedSource, assetId: string, name: string): string {
   return `/api/share/${encodeURIComponent(token)}/file?${new URLSearchParams({ doc: source.id, asset: assetId, name, key: view.downloadKey || '' })}`
+}
+
+export function sharedPreviewUrl(view: ShareView, token: string, source: SharedSource, assetId: string, name: string): string {
+  return `/api/share/${encodeURIComponent(token)}/asset?${new URLSearchParams({ doc: source.id, asset: assetId, name, key: view.previewKey || '' })}`
 }
 
 export function expiryDate(days: string): string | null {
